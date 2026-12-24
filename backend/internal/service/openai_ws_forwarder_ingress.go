@@ -973,6 +973,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			}
 			return ""
 		}(),
+		TLSProfile:   resolveOpenAIAccountTLSProfile(account, s.tlsFPProfileService),
 		ForceNewConn: false,
 	}
 	pool := s.getOpenAIWSConnPool()

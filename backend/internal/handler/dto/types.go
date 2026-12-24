@@ -273,6 +273,10 @@ type Account struct {
 	EnableTLSFingerprint    *bool  `json:"enable_tls_fingerprint,omitempty"`
 	TLSFingerprintProfileID *int64 `json:"tls_fingerprint_profile_id,omitempty"`
 
+	// OpenAI 身份模板（仅 OpenAI 账号有效）
+	// 从 extra 字段提取，方便前端显示和编辑
+	OpenAIIdentityProfileID *int64 `json:"openai_identity_profile_id,omitempty"`
+
 	// 会话ID伪装（仅 Anthropic OAuth/SetupToken 账号有效）
 	// 启用后将在15分钟内固定 metadata.user_id 中的 session ID
 	// 从 extra 字段提取，方便前端显示和编辑
@@ -390,6 +394,7 @@ type AccountListItem struct {
 	UserMsgQueueMode        *string  `json:"user_msg_queue_mode,omitempty"`
 	EnableTLSFingerprint    *bool    `json:"enable_tls_fingerprint,omitempty"`
 	TLSFingerprintProfileID *int64   `json:"tls_fingerprint_profile_id,omitempty"`
+	OpenAIIdentityProfileID *int64   `json:"openai_identity_profile_id,omitempty"`
 	EnableSessionIDMasking  *bool    `json:"session_id_masking_enabled,omitempty"`
 	CacheTTLOverrideEnabled *bool    `json:"cache_ttl_override_enabled,omitempty"`
 	CacheTTLOverrideTarget  *string  `json:"cache_ttl_override_target,omitempty"`

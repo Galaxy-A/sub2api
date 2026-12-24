@@ -824,8 +824,9 @@ func ProvideSettingService(scopedKeys ScopedAdminKeyRepository, settingRepo Sett
 	antigravity.SetUserAgentVersionResolver(svc.GetAntigravityUserAgentVersion)
 	// enforceCodexIdentityHeaders 是所有 Codex 出站路径共用的纯函数收口点，拿不到 ctx，
 	// 故注入无参解析器；解析器内部自带 60s TTL 缓存，热路径不触库。
-	SetCodexCanonicalUserAgentResolver(func() string {
-		return svc.GetOpenAICodexCanonicalUserAgent(context.Background())
+	// auto_sync 版本模板经 identityProfileVersion 实时读该链。
+	SetCodexCanonicalVersionResolver(func() string {
+		return svc.GetOpenAICodexClientVersion(context.Background())
 	})
 	// Claude CLI 伪装版本号同理：运行期解析（面板手动值 → 后台同步值 → 内置基线），
 	// 解析器内部自带 60s TTL 缓存，热路径不触库。
@@ -891,7 +892,7 @@ var ProviderSet = wire.NewSet(
 	NewAnnouncementService,
 	NewAdminService,
 	NewGatewayService,
-	NewOpenAIGatewayService,
+	ProvideOpenAIGatewayService,
 	ProvideImageStorageSettingService,
 	ProvideImageTaskService,
 	ProvideBatchImageModelPricingResolver,
@@ -962,6 +963,7 @@ var ProviderSet = wire.NewSet(
 	wire.Bind(new(GrokOAuthReconciler), new(*TokenRefreshService)),
 	ProvideAccountExpiryService,
 	ProvideOpenAICodexVersionSyncService,
+	ProvideOpenAIIdentityProfileService,
 	ProvideClaudeCodeVersionSyncService,
 	ProvideProxyExpiryService,
 	ProvideSubscriptionExpiryService,
@@ -995,6 +997,7 @@ var ProviderSet = wire.NewSet(
 	ProvidePaymentOrderExpiryService,
 	ProvideBalanceNotifyService,
 	ProvideChannelMonitorService,
+	ProvideDubiasService,
 	ProvideChannelMonitorRunner,
 	NewChannelMonitorQuotaFetcher,
 	ProvideChannelMonitorV2Service,
@@ -1058,6 +1061,87 @@ func ProvideChannelMonitorService(
 	return svc
 }
 
+func ProvideDubiasService(
+	repo DubiasRepository, monitors *ChannelMonitorService, accounts AccountRepository, proxies ProxyRepository,
+	upstream HTTPUpstream, tlsFP *TLSFingerprintProfileService, claude *ClaudeTokenProvider,
+	openAI *OpenAITokenProvider, gemini *GeminiTokenProvider, grok *GrokTokenProvider,
+) *DubiasService {
+	return &DubiasService{
+		repo: repo, monitorService: monitors, accountRepo: accounts, proxyRepo: proxies,
+		httpUpstream: upstream, tlsFPService: tlsFP, claudeTokenProvider: claude,
+		openAITokenProvider: openAI, geminiTokenProvider: gemini, grokTokenProvider: grok,
+	}
+}
+
+// ProvideOpenAIIdentityProfileService 创建 OpenAI 身份模板服务：
+// settingService 兼作旧配置导入源（吸收 openai_codex_user_agent /
+// openai_codex_client_version）与覆写探测源。构造顺序在 ProvideSettingService
+// 之后，wire 图按声明顺序解析即可。
+func ProvideOpenAIIdentityProfileService(
+	repo OpenAIIdentityProfileRepository,
+	settingService *SettingService,
+) *OpenAIIdentityProfileService {
+	return NewOpenAIIdentityProfileService(repo, settingService, settingService)
+}
+
+// ProvideOpenAIGatewayService 创建 OpenAI 网关服务并注入身份模板与 TLS 指纹
+// 模板服务。两个 setter 原先手写在 wire_gen.go，重跑 wire 会丢失注入，故收口
+// 为显式 provider（与 ProvidePluginManager 同一模式）。
+func ProvideOpenAIGatewayService(
+	accountRepo AccountRepository,
+	usageLogRepo UsageLogRepository,
+	usageBillingRepo UsageBillingRepository,
+	userRepo UserRepository,
+	userSubRepo UserSubscriptionRepository,
+	userGroupRateRepo UserGroupRateRepository,
+	cache GatewayCache,
+	cfg *config.Config,
+	schedulerSnapshot *SchedulerSnapshotService,
+	concurrencyService *ConcurrencyService,
+	billingService *BillingService,
+	rateLimitService *RateLimitService,
+	billingCacheService *BillingCacheService,
+	httpUpstream HTTPUpstream,
+	deferredService *DeferredService,
+	openAITokenProvider *OpenAITokenProvider,
+	grokTokenProvider *GrokTokenProvider,
+	resolver *ModelPricingResolver,
+	channelService *ChannelService,
+	balanceNotifyService *BalanceNotifyService,
+	settingService *SettingService,
+	userPlatformQuotaRepo UserPlatformQuotaRepository,
+	identityProfileService *OpenAIIdentityProfileService,
+	tlsFPProfileService *TLSFingerprintProfileService,
+) *OpenAIGatewayService {
+	svc := NewOpenAIGatewayService(
+		accountRepo,
+		usageLogRepo,
+		usageBillingRepo,
+		userRepo,
+		userSubRepo,
+		userGroupRateRepo,
+		cache,
+		cfg,
+		schedulerSnapshot,
+		concurrencyService,
+		billingService,
+		rateLimitService,
+		billingCacheService,
+		httpUpstream,
+		deferredService,
+		openAITokenProvider,
+		grokTokenProvider,
+		resolver,
+		channelService,
+		balanceNotifyService,
+		settingService,
+		userPlatformQuotaRepo,
+	)
+	svc.SetOpenAIIdentityProfileService(identityProfileService)
+	svc.SetOpenAIAccountTLSProfileService(tlsFPProfileService)
+	return svc
+}
+
 // ProvideChannelMonitorRunner 创建并启动渠道监控调度器。
 // 通过 SetScheduler 注入回 service 后再 Start，确保启动时加载所有 enabled monitor，
 // 后续 CRUD 也能即时同步任务表。Runner.Stop 由 cleanup function 调用。
@@ -1068,6 +1152,7 @@ func ProvideChannelMonitorRunner(
 	svc *ChannelMonitorService,
 	settingService *SettingService,
 	quotaFetcher *ChannelMonitorQuotaFetcher,
+	dubias *DubiasService,
 ) *ChannelMonitorRunner {
 	r := NewChannelMonitorRunner(svc, settingService)
 	if svc != nil {
@@ -1076,6 +1161,10 @@ func ProvideChannelMonitorRunner(
 		svc.SetRuntimeReader(settingService)
 		svc.SetScheduler(r)
 		svc.SetQuotaFetcher(quotaFetcher)
+	}
+	if dubias != nil {
+		r.SetStopHook(dubias.Stop)
+		dubias.Start()
 	}
 	r.Start()
 	return r

@@ -29,6 +29,11 @@ const (
 // ChannelMonitorHandler 渠道监控管理后台 handler。
 type ChannelMonitorHandler struct {
 	monitorService *service.ChannelMonitorService
+	dubiasService  *service.DubiasService
+}
+
+func (h *ChannelMonitorHandler) SetDubiasService(s *service.DubiasService) {
+	h.dubiasService = s
 }
 
 // NewChannelMonitorHandler 创建 handler。
@@ -39,6 +44,8 @@ func NewChannelMonitorHandler(monitorService *service.ChannelMonitorService) *Ch
 // --- Request / Response ---
 
 type channelMonitorCreateRequest struct {
+	FingerprintConfig *service.DubiasMonitorConfigInput `json:"fingerprint_config"`
+
 	Name             string            `json:"name" binding:"required,max=100"`
 	Provider         string            `json:"provider" binding:"required,oneof=openai anthropic gemini grok antigravity kimi zhipu deepseek minimax opencode_go ollama_cloud"`
 	APIMode          string            `json:"api_mode" binding:"omitempty,oneof=chat_completions responses"`
@@ -63,6 +70,8 @@ type channelMonitorCreateRequest struct {
 }
 
 type channelMonitorUpdateRequest struct {
+	FingerprintConfig *service.DubiasMonitorConfigInput `json:"fingerprint_config"`
+
 	Name             *string            `json:"name" binding:"omitempty,max=100"`
 	Provider         *string            `json:"provider" binding:"omitempty,oneof=openai anthropic gemini grok antigravity kimi zhipu deepseek minimax opencode_go ollama_cloud"`
 	APIMode          *string            `json:"api_mode" binding:"omitempty,oneof=chat_completions responses"`
@@ -86,6 +95,7 @@ type channelMonitorUpdateRequest struct {
 }
 
 type channelMonitorResponse struct {
+	Fingerprint         *service.DubiasFingerprintSummary    `json:"fingerprint,omitempty"`
 	ID                  int64                                `json:"id"`
 	Name                string                               `json:"name"`
 	Provider            string                               `json:"provider"`
@@ -261,7 +271,8 @@ func (h *ChannelMonitorHandler) List(c *gin.Context) {
 		Search:   strings.TrimSpace(c.Query("search")),
 	}
 
-	items, total, err := h.monitorService.List(c.Request.Context(), params)
+	status := strings.TrimSpace(c.Query("fingerprint_status"))
+	items, fingerprints, total, err := h.listWithFingerprints(c.Request.Context(), params, status)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -270,9 +281,69 @@ func (h *ChannelMonitorHandler) List(c *gin.Context) {
 	summaries := h.batchSummaryFor(c, items)
 	out := make([]*channelMonitorResponse, 0, len(items))
 	for _, m := range items {
-		out = append(out, buildListItemResponse(m, summaries[m.ID]))
+		item := buildListItemResponse(m, summaries[m.ID])
+		item.Fingerprint = fingerprints[m.ID]
+		out = append(out, item)
 	}
 	response.Paginated(c, out, total, page, pageSize)
+}
+
+func (h *ChannelMonitorHandler) listWithFingerprints(ctx context.Context, params service.ChannelMonitorListParams, status string) ([]*service.ChannelMonitor, map[int64]*service.DubiasFingerprintSummary, int64, error) {
+	switch status {
+	case "", "alert", "unchecked", service.DubiasOutcomeMatch, service.DubiasOutcomeMismatch, service.DubiasOutcomeLow:
+	default:
+		return nil, nil, 0, infraerrors.BadRequest("INVALID_FINGERPRINT_STATUS", "invalid fingerprint_status")
+	}
+	size := params.PageSize
+	offset := int64(params.Page-1) * int64(size)
+	if status != "" {
+		// 先按原查询条件遍历，再对命中行分页；仅保留当前页供状态聚合。
+		params.Page, params.PageSize = 1, 200
+	}
+	var selected []*service.ChannelMonitor
+	pageFP := make(map[int64]*service.DubiasFingerprintSummary)
+	var matches int64
+	for {
+		items, total, err := h.monitorService.List(ctx, params)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		var batch map[int64]*service.DubiasFingerprintSummary
+		if h.dubiasService != nil {
+			ids := make([]int64, len(items))
+			for i, m := range items {
+				ids[i] = m.ID
+			}
+			batch, err = h.dubiasService.BatchSummaries(ctx, service.DubiasTargetChannelMonitor, ids)
+			if err != nil {
+				return nil, nil, 0, err
+			}
+		}
+		if status == "" {
+			return items, batch, total, nil
+		}
+		for _, m := range items {
+			fp := batch[m.ID]
+			hit := fp != nil && fp.Outcome == status
+			switch status {
+			case "alert":
+				hit = fp != nil && fp.AlertActive
+			case "unchecked":
+				hit = fp == nil || fp.LastCheckedAt == nil
+			}
+			if hit {
+				if matches >= offset && len(selected) < size {
+					selected = append(selected, m)
+					pageFP[m.ID] = fp
+				}
+				matches++
+			}
+		}
+		if len(items) == 0 || int64(params.Page*params.PageSize) >= total {
+			return selected, pageFP, matches, nil
+		}
+		params.Page++
+	}
 }
 
 // batchSummaryFor 批量聚合 latest + 7d 可用率，避免每行 2 次 SQL（消除 N+1）。
@@ -317,7 +388,29 @@ func (h *ChannelMonitorHandler) Get(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, channelMonitorToResponse(m))
+	h.respondWithFingerprint(c, m, nil, false)
+}
+
+func (h *ChannelMonitorHandler) respondWithFingerprint(c *gin.Context, m *service.ChannelMonitor, config *service.DubiasMonitorConfigInput, created bool) {
+	out := channelMonitorToResponse(m)
+	if h.dubiasService != nil {
+		var state *service.DubiasFingerprintState
+		var err error
+		if config != nil {
+			state, err = h.dubiasService.SaveMonitorConfig(c.Request.Context(), m.ID, *config)
+		} else if !created {
+			state, err = h.dubiasService.GetRecord(c.Request.Context(), service.DubiasTargetChannelMonitor, m.ID)
+		}
+		if response.ErrorFrom(c, err) {
+			return
+		}
+		out.Fingerprint = state.Summary()
+	}
+	if created {
+		response.Created(c, out)
+		return
+	}
+	response.Success(c, out)
 }
 
 // Create POST /api/v1/admin/channel-monitors
@@ -359,7 +452,7 @@ func (h *ChannelMonitorHandler) Create(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Created(c, channelMonitorToResponse(m))
+	h.respondWithFingerprint(c, m, req.FingerprintConfig, true)
 }
 
 // Duplicate POST /api/v1/admin/channel-monitors/:id/duplicate
@@ -455,7 +548,7 @@ func (h *ChannelMonitorHandler) Update(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, channelMonitorToResponse(m))
+	h.respondWithFingerprint(c, m, req.FingerprintConfig, false)
 }
 
 // Delete DELETE /api/v1/admin/channel-monitors/:id
@@ -466,6 +559,9 @@ func (h *ChannelMonitorHandler) Delete(c *gin.Context) {
 	}
 	if err := h.monitorService.Delete(c.Request.Context(), id); err != nil {
 		response.ErrorFrom(c, err)
+		return
+	}
+	if h.dubiasService != nil && response.ErrorFrom(c, h.dubiasService.DeleteMonitor(c.Request.Context(), id)) {
 		return
 	}
 	response.Success(c, nil)

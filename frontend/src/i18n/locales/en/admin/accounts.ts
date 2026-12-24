@@ -760,6 +760,9 @@ export default {
         codexFingerprintDevice: 'Device only',
         codexFingerprintSession: 'Device + Session',
         codexFingerprintFull: 'Full convergence',
+        identityProfile: 'OpenAI identity profile',
+        identityProfileDesc: 'When bound, this account outbound identity (User-Agent / originator / version), fingerprint convergence mode and device ID, identity namespace, and TLS fingerprint profile follow the profile declaration (fields left empty by the profile fall back to account settings); otherwise the global default profile applies.',
+        identityProfileDefault: 'Follow global default',
         codexImageTool: 'Codex image bridge policy',
         codexImageToolDesc:
           'Controls the hosted image_generation bridge and client-declared image tools on Codex /responses text requests. Hosted auto-injection applies only to non-Responses Lite requests. Account policy takes precedence over channel and global settings; standalone image-generation endpoints are unaffected.',

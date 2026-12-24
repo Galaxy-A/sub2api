@@ -2829,6 +2829,24 @@
         </div>
       </div>
 
+      <!-- OpenAI 身份模板（OpenAI OAuth 与 SetupToken，对齐后端 IsOpenAIOAuthLike） -->
+      <div
+        v-if="account?.platform === 'openai' && (account?.type === 'oauth' || account?.type === 'setup-token')"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="flex items-center justify-between gap-4">
+          <div class="min-w-0">
+            <label class="input-label mb-0">{{ t('admin.accounts.openai.identityProfile') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.identityProfileDesc') }}
+            </p>
+          </div>
+          <div class="w-52 flex-shrink-0">
+            <Select v-model="openAIIdentityProfileId" data-testid="edit-openai-identity-profile-select" :options="openAIIdentityProfileOptions" />
+          </div>
+        </div>
+      </div>
+
       <!-- OpenAI 订阅档位手动覆盖（Plus/Pro/Free），仅 OAuth 非影子账号 -->
       <div
         v-if="account?.platform === 'openai' && account?.type === 'oauth' && !isSparkShadow"
@@ -4416,6 +4434,8 @@ const codexCLIOnlyAppServerEnabled = ref(false)
 const codexRequestCompressionEnabled = ref(false)
 type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
 const codexFingerprintMode = ref<CodexFingerprintMode>('off')
+const openAIIdentityProfileId = ref<number | null>(null)
+const openAIIdentityProfiles = ref<{ id: number; name: string }[]>([])
 type CodexImageToolMode = 'inherit' | 'enabled' | 'disabled' | 'block'
 const codexImageToolMode = ref<CodexImageToolMode>('inherit')
 type CodexVideoReadBridgeMode = 'inherit' | 'enabled' | 'disabled'
@@ -4454,6 +4474,11 @@ const codexFingerprintModeOptions = computed(() => [
   { value: 'device' as CodexFingerprintMode, label: t('admin.accounts.openai.codexFingerprintDevice') },
   { value: 'session' as CodexFingerprintMode, label: t('admin.accounts.openai.codexFingerprintSession') },
   { value: 'full' as CodexFingerprintMode, label: t('admin.accounts.openai.codexFingerprintFull') },
+])
+
+const openAIIdentityProfileOptions = computed(() => [
+  { value: null as number | null, label: t('admin.accounts.openai.identityProfileDefault') },
+  ...openAIIdentityProfiles.value.map(p => ({ value: p.id as number | null, label: p.name })),
 ])
 
 const openAIWSModeOptions = computed(() => [
@@ -5011,6 +5036,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   codexCLIOnlyAppServerEnabled.value = false
   codexRequestCompressionEnabled.value = false
   codexFingerprintMode.value = 'off'
+  openAIIdentityProfileId.value = null
   codexImageToolMode.value = 'inherit'
   codexVideoReadBridgeMode.value = 'inherit'
   anthropicPassthroughEnabled.value = false
@@ -5439,6 +5465,15 @@ async function loadTLSProfiles() {
   }
 }
 
+async function loadOpenAIIdentityProfiles() {
+  try {
+    const profiles = await adminAPI.openAIIdentityProfiles.list()
+    openAIIdentityProfiles.value = profiles.filter(p => p.scope === 'account').map(p => ({ id: p.id, name: p.name }))
+  } catch {
+    openAIIdentityProfiles.value = []
+  }
+}
+
 watch(
   [() => props.show, () => props.account],
   ([show, newAccount], [wasShow, previousAccount]) => {
@@ -5448,6 +5483,7 @@ watch(
     if (!wasShow || newAccount !== previousAccount) {
       syncFormFromAccount(newAccount)
       loadTLSProfiles()
+      loadOpenAIIdentityProfiles()
     }
   },
   { immediate: true }
@@ -5832,6 +5868,7 @@ function loadQuotaControlSettings(account: Account) {
     tlsFingerprintEnabled.value = true
   }
   tlsFingerprintProfileId.value = account.tls_fingerprint_profile_id ?? null
+  openAIIdentityProfileId.value = account.openai_identity_profile_id ?? null
 
   // Load session ID masking setting
   if (account.session_id_masking_enabled === true) {
@@ -6584,6 +6621,13 @@ const handleSubmit = async () => {
       } else {
         delete newExtra.enable_tls_fingerprint
         delete newExtra.tls_fingerprint_profile_id
+      }
+
+      // OpenAI identity profile binding
+      if (openAIIdentityProfileId.value) {
+        newExtra.openai_identity_profile_id = openAIIdentityProfileId.value
+      } else {
+        delete newExtra.openai_identity_profile_id
       }
 
       // Session ID masking setting

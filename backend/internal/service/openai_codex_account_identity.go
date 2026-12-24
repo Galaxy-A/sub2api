@@ -56,14 +56,21 @@ func codexClientSessionID(c *gin.Context) string {
 }
 
 // codexAccountIdentityNamespace returns a stable, credential-scoped namespace.
-// Multiple local rows that use the same ChatGPT account intentionally share the
-// same namespace. Setup tokens use an irreversible bearer fingerprint because
-// they have no refresh lifecycle or imported account metadata. Refreshable OAuth
-// otherwise falls back only to a persistent fingerprint seed: local row IDs are
-// deployment-relative and must never become upstream identity.
+// 解析顺序（迁移 254 的覆写语义：模板 identity_namespace 非空即覆写，留空才按
+// 账号凭据自动派生）：
+//  1. 绑定模板的 identity_namespace（管理员显式覆写，绑定多账号的账号共享同一
+//     namespace 即意图本身）；
+//  2. chatgpt_account_id + chatgpt_user_id 凭据派生；
+//  3. 持久指纹 seed 派生（OAuth 无上游账号 ID 时的回退）；
+//  4. setup-token 的 bearer 指纹（无刷新周期与导入元数据）。
 func codexAccountIdentityNamespace(account *Account) string {
 	if account == nil || !account.IsOpenAIOAuthLike() {
 		return ""
+	}
+	if p := resolveOpenAIIdentityProfileForAccount(account); p != nil {
+		if ns := strings.TrimSpace(p.IdentityNamespace); ns != "" {
+			return "profile:" + ns
+		}
 	}
 	if upstreamAccountID := strings.TrimSpace(account.GetChatGPTAccountID()); upstreamAccountID != "" {
 		if upstreamUserID := strings.TrimSpace(account.GetCredential("chatgpt_user_id")); upstreamUserID != "" {

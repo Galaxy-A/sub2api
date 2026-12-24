@@ -105,6 +105,9 @@ func RegisterAdminRoutes(
 		// TLS 指纹模板管理
 		registerTLSFingerprintProfileRoutes(admin, h)
 
+		// OpenAI 身份模板管理
+		registerOpenAIIdentityProfileRoutes(admin, h)
+
 		// 本地进程插件管理
 		registerPluginRoutes(admin, h, stepUpAuth)
 
@@ -119,6 +122,7 @@ func RegisterAdminRoutes(
 
 		// 渠道监控
 		registerChannelMonitorRoutes(admin, h, settingService)
+		registerDubiasRoutes(admin, h, settingService)
 		registerChannelMonitorV2Routes(admin, h, settingService)
 
 		// 风控中心
@@ -770,6 +774,18 @@ func registerTLSFingerprintProfileRoutes(admin *gin.RouterGroup, h *handler.Hand
 	}
 }
 
+func registerOpenAIIdentityProfileRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	profiles := admin.Group("/openai-identity-profiles")
+	{
+		profiles.GET("", h.Admin.OpenAIIdentityProfile.List)
+		profiles.GET("/:id", h.Admin.OpenAIIdentityProfile.GetByID)
+		profiles.POST("", h.Admin.OpenAIIdentityProfile.Create)
+		profiles.PUT("/:id", h.Admin.OpenAIIdentityProfile.Update)
+		profiles.DELETE("/:id", h.Admin.OpenAIIdentityProfile.Delete)
+		profiles.PUT("/:id/default", h.Admin.OpenAIIdentityProfile.SetDefault)
+	}
+}
+
 func registerPluginRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAuth middleware.StepUpAuthMiddleware) {
 	plugins := admin.Group("/plugins")
 	{
@@ -798,6 +814,25 @@ func registerChannelRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		channels.PUT("/:id", h.Admin.Channel.Update)
 		channels.DELETE("/:id", h.Admin.Channel.Delete)
 	}
+}
+
+func registerDubiasRoutes(admin *gin.RouterGroup, h *handler.Handlers, settingService *service.SettingService) {
+	d := h.Admin.Dubias
+	guard := channelMonitorAdminFeatureGuard(settingService)
+	group := admin.Group("/dubias")
+	group.GET("/proxy", d.ProbeProxy)
+	group.POST("/proxy", d.Proxy)
+	group.GET("/bank-info", d.BankInfo)
+	group.GET("/challenges", d.Challenges)
+	group.GET("/tokenizer-bank", d.TokenizerBank)
+	group.POST("/analyze", d.Analyze)
+	group.POST("/records", d.SaveRecord)
+	group.GET("/records/:target_type/:target_id", d.Record)
+	group.POST("/records/batch", d.BatchRecords)
+	group.GET("/alerts", guard, d.Alerts)
+	group.POST("/alerts/:monitor_id/ack", guard, d.Ack)
+	group.PUT("/monitors/:id/config", guard, d.Configure)
+	group.POST("/monitors/:id/run", guard, d.Run)
 }
 
 func registerChannelMonitorRoutes(admin *gin.RouterGroup, h *handler.Handlers, settingService *service.SettingService) {

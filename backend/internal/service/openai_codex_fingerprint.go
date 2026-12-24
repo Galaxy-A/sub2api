@@ -132,6 +132,48 @@ func codexFingerprintModeRequiresSeed(mode codexFingerprintMode) bool {
 	}
 }
 
+// effectiveCodexFingerprintMode 按 GetCodexFingerprintMode 的同一解析链（绑定
+// 模板非 off 即覆写账号 extra）解析账号的有效收敛模式，供保存路径判断 seed
+// 是否需要 ensure。
+func (a *Account) effectiveCodexFingerprintMode() codexFingerprintMode {
+	if a == nil || !a.IsOpenAIOAuthLike() {
+		return codexFingerprintOff
+	}
+	if p := resolveOpenAIIdentityProfileForAccount(a); p != nil {
+		if mode := codexFingerprintModeFromExtra(map[string]any{
+			codexFingerprintModeExtraKey: p.FingerprintMode,
+		}); mode != codexFingerprintOff {
+			return mode
+		}
+	}
+	return codexFingerprintModeFromExtra(a.Extra)
+}
+
+// codexSeedEligibleAccount 报告账号是否满足单账号保存路径的 seed 生成条件
+// （OpenAI OAuth / SetupToken，对齐 prepareCodexFingerprintExtraForUpdate）。
+func codexSeedEligibleAccount(account *Account) bool {
+	return account != nil && account.IsOpenAIOAuthLike()
+}
+
+// ensureCodexFingerprintSeedExtra 按保存路径的最终 extra 决定是否需要 seed：
+// 有效收敛模式（账号 extra 或绑定模板声明）非 off 且账号满足 repo 层平台
+// 条件时，保留已有合法 seed 或生成新 seed。
+func ensureCodexFingerprintSeedExtra(account *Account) {
+	if account == nil || !codexSeedEligibleAccount(account) {
+		return
+	}
+	if _, ok := codexFingerprintSeed(account.Extra); ok {
+		return
+	}
+	if !codexFingerprintModeRequiresSeed(account.effectiveCodexFingerprintMode()) {
+		return
+	}
+	if account.Extra == nil {
+		account.Extra = make(map[string]any, 1)
+	}
+	account.Extra[codexFingerprintSeedExtraKey] = newCodexFingerprintSeed()
+}
+
 func codexFingerprintSeed(extra map[string]any) (string, bool) {
 	if extra == nil {
 		return "", false
@@ -193,6 +235,10 @@ func ShouldEnsureCodexFingerprintSeedForExtraUpdates(updates map[string]any) boo
 
 // GetCodexFingerprintMode 从账号 extra JSON 读取指纹收敛模式。
 //
+// 解析链与身份模板一致：账号绑定模板声明了非 off 的 fingerprint_mode 即
+// 采用模板值（迁移 254 语义：覆盖账号 extra），模板 off 或未绑定时回退
+// 账号 extra 的 codex_fingerprint_mode。
+//
 // **收敛是显式 opt-in**：未设置、空值或非法值一律按 off 处理，只有管理员
 // 明确配置 device / session / full 才收敛。
 //
@@ -205,6 +251,13 @@ func ShouldEnsureCodexFingerprintSeedForExtraUpdates(updates map[string]any) boo
 func (a *Account) GetCodexFingerprintMode() codexFingerprintMode {
 	if a == nil || !a.IsOpenAIOAuthLike() {
 		return codexFingerprintOff
+	}
+	if p := resolveOpenAIIdentityProfileForAccount(a); p != nil {
+		if mode := codexFingerprintModeFromExtra(map[string]any{
+			codexFingerprintModeExtraKey: p.FingerprintMode,
+		}); mode != codexFingerprintOff {
+			return mode
+		}
 	}
 	return codexFingerprintModeFromExtra(a.Extra)
 }
@@ -225,10 +278,16 @@ func deriveStableUUIDv4(seed string) string {
 }
 
 // resolveConvergedInstallationID 返回账号级恒定的 installation_id。
-// 优先使用管理员配置的真实 device_id，无则从系统管理的账号随机种子确定性派生。
+// 优先使用账号绑定模板声明的 device_id，其次账号 extra 的 openai_device_id，
+// 都无则从系统管理的账号随机种子确定性派生。
 func resolveConvergedInstallationID(account *Account, seed string) string {
 	if account == nil {
 		return ""
+	}
+	if p := resolveOpenAIIdentityProfileForAccount(account); p != nil {
+		if deviceID := strings.TrimSpace(p.DeviceID); deviceID != "" {
+			return deviceID
+		}
 	}
 	if deviceID := account.GetOpenAIDeviceID(); deviceID != "" {
 		return deviceID
@@ -283,8 +342,24 @@ func resolveCodexFingerprintIDs(account *Account, clientSessionID string, mode c
 	if account == nil || mode == codexFingerprintOff {
 		return nil
 	}
-	seed, ok := codexFingerprintSeed(account.Extra)
-	if !ok {
+	seed, _ := codexFingerprintSeed(account.Extra)
+
+	// seed 是收敛的准入门槛（HEAD 契约：EnabledModesRequireValidSeed）。
+	// 唯一豁免：账号绑定模板声明了 device_id 且模式为 device——installation_id
+	// 直接取模板值，不经过 seed 派生。session/full 的 session/thread 派生
+	// 始终需要 seed。
+	if seed == "" {
+		if mode == codexFingerprintDevice {
+			if p := resolveOpenAIIdentityProfileForAccount(account); p != nil && strings.TrimSpace(p.DeviceID) != "" {
+				ids := &codexFingerprintIDs{
+					accountID:           account.ID,
+					mode:                mode,
+					turnStartedAtUnixMs: time.Now().UnixMilli(),
+				}
+				ids.installationID = strings.TrimSpace(p.DeviceID)
+				return ids
+			}
+		}
 		return nil
 	}
 

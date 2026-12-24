@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/model"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/stretchr/testify/require"
 )
@@ -483,10 +484,16 @@ func TestCodexVersionComparisonIsNumericNotLexical(t *testing.T) {
 }
 
 func TestGetOpenAICodexCanonicalUserAgentOutboundIdentity(t *testing.T) {
-	codexCanonicalUAMu.RLock()
-	previous := codexCanonicalUAResolver
-	codexCanonicalUAMu.RUnlock()
-	t.Cleanup(func() { SetCodexCanonicalUserAgentResolver(previous) })
+	openAIIdentityProfileMu.RLock()
+	previousProfile := openAIIdentityProfileResolver
+	openAIIdentityProfileMu.RUnlock()
+	codexCanonicalVersionMu.RLock()
+	previousVersion := codexCanonicalVersionResolver
+	codexCanonicalVersionMu.RUnlock()
+	t.Cleanup(func() {
+		SetOpenAIIdentityProfileResolver(previousProfile)
+		SetCodexCanonicalVersionResolver(previousVersion)
+	})
 
 	for _, version := range []struct {
 		name, manual, synced, want string
@@ -529,11 +536,21 @@ func TestGetOpenAICodexCanonicalUserAgentOutboundIdentity(t *testing.T) {
 					wantOriginator = ua.client
 				}
 				wantOriginator, wantUA, _ = openai.NormalizeCodexClientIdentityToCLI(wantOriginator, wantUA)
-				SetCodexCanonicalUserAgentResolver(func() string {
-					return svc.GetOpenAICodexCanonicalUserAgent(context.Background())
+				SetOpenAIIdentityProfileResolver(func() *model.OpenAIIdentityProfile {
+					originator, suffix := splitCodexLegacyUserAgent(svc.GetOpenAICodexUserAgent(context.Background()))
+					return &model.OpenAIIdentityProfile{
+						IdentityMode:    model.OpenAIIdentityProfileModeCodex,
+						Originator:      originator,
+						UASuffix:        suffix,
+						VersionSource:   model.OpenAIIdentityProfileVersionAutoSync,
+						FingerprintMode: model.OpenAIIdentityProfileFingerprintOff,
+					}
+				})
+				SetCodexCanonicalVersionResolver(func() string {
+					return svc.GetOpenAICodexClientVersion(context.Background())
 				})
 				require.Equal(t, wantCanonicalUA, svc.GetOpenAICodexCanonicalUserAgent(context.Background()))
-				identity := resolveCodexOutboundIdentity("")
+				identity := resolveCodexOutboundIdentity(nil)
 				require.Equal(t, wantUA, identity.userAgent)
 				require.Equal(t, wantOriginator, identity.originator)
 				require.Equal(t, version.want, identity.version)

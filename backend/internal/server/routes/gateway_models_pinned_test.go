@@ -13,6 +13,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
+	"github.com/Wei-Shaw/sub2api/internal/model"
 	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -126,14 +127,24 @@ func TestGatewayRoutesAutomaticCodexCatalogTracksCanonicalIdentity(t *testing.T)
 	gin.SetMode(gin.TestMode)
 	var version atomic.Value
 	version.Store("0.200.0")
-	service.SetCodexCanonicalUserAgentResolver(func() string {
+	service.SetOpenAIIdentityProfileResolver(func() *model.OpenAIIdentityProfile {
+		return &model.OpenAIIdentityProfile{
+			IdentityMode:    model.OpenAIIdentityProfileModeCodex,
+			Originator:      "codex_cli_rs",
+			UASuffix:        " (Linux; x86_64) test",
+			VersionSource:   model.OpenAIIdentityProfileVersionAutoSync,
+			FingerprintMode: model.OpenAIIdentityProfileFingerprintOff,
+		}
+	})
+	t.Cleanup(func() { service.SetOpenAIIdentityProfileResolver(nil) })
+	service.SetCodexCanonicalVersionResolver(func() string {
 		v, ok := version.Load().(string)
 		if !ok {
 			return ""
 		}
-		return "codex_cli_rs/" + v + " (Linux; x86_64) test"
+		return v
 	})
-	t.Cleanup(func() { service.SetCodexCanonicalUserAgentResolver(nil) })
+	t.Cleanup(func() { service.SetCodexCanonicalVersionResolver(nil) })
 
 	repo := &pinnedModelsRoutesRepository{account: service.Account{
 		ID: 7, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey,

@@ -880,6 +880,9 @@ export default {
         codexFingerprintDevice: '仅设备',
         codexFingerprintSession: '设备+会话',
         codexFingerprintFull: '完全收敛',
+        identityProfile: 'OpenAI 身份模板',
+        identityProfileDesc: '绑定账号级身份模板后，该账号出站身份（User-Agent / originator / version）、指纹收敛模式与设备 ID、身份命名空间及 TLS 指纹模板按模板声明（模板留空的字段回退账号设置）；不绑定则使用全局默认模板。',
+        identityProfileDefault: '跟随全局默认',
         codexImageTool: 'Codex 图片桥接策略',
         codexImageToolDesc:
           '统一控制 Codex /responses 文本请求的 hosted image_generation 桥接和客户端图片工具声明。hosted 工具自动注入仅适用于非 Responses Lite 请求；账号级策略优先于渠道和全局配置，不影响独立图片生成接口。',

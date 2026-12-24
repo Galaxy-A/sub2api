@@ -493,6 +493,10 @@ type OpenAIGatewayService struct {
 	userPlatformQuotaRepo UserPlatformQuotaRepository
 	liveAttestation       liveattestation.Provider
 	liveAttestationCipher SecretEncryptor
+	// identityProfileService 供账号句柄路径的显式模板解析入口；热路径查找
+	// 走进程级解析器（该服务构造时发布），setter 注入避免调整构造顺序。
+	identityProfileService *OpenAIIdentityProfileService
+	tlsFPProfileService    *TLSFingerprintProfileService
 
 	openaiWSPoolOnce               sync.Once
 	openaiWSStateStoreOnce         sync.Once
@@ -614,6 +618,24 @@ func NewOpenAIGatewayService(
 	}
 	svc.logOpenAIWSModeBootstrap()
 	return svc
+}
+
+// SetOpenAIIdentityProfileService 注入身份模板服务。模板查找实际走进程级解析器
+// （OpenAIIdentityProfileService 构造时发布），此处持有供账号句柄路径的
+// 显式解析入口与测试注入。
+func (s *OpenAIGatewayService) SetOpenAIIdentityProfileService(svc *OpenAIIdentityProfileService) {
+	if s != nil {
+		s.identityProfileService = svc
+	}
+}
+
+// SetOpenAIAccountTLSProfileService 注入 TLS 指纹服务，供身份模板绑定的
+// tls_profile_id 在 OpenAI 出站路径解析 profile。与 identityProfileService
+// 同一 setter 注入模式（wire_gen 装配点），避免调整构造器参数。
+func (s *OpenAIGatewayService) SetOpenAIAccountTLSProfileService(svc *TLSFingerprintProfileService) {
+	if s != nil {
+		s.tlsFPProfileService = svc
+	}
 }
 
 // ResolveChannelMapping 解析渠道级模型映射（代理到 ChannelService）

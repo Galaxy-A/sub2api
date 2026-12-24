@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	openaiwsv2 "github.com/Wei-Shaw/sub2api/internal/service/openai_ws_v2"
 	coderws "github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -112,6 +116,84 @@ type openAIWSProxyClientEntry struct {
 	lastUsedUnixNano int64
 }
 
+type openAIWSTLSProfileContextKey struct{}
+
+func withOpenAIWSTLSProfile(ctx context.Context, profile *tlsfingerprint.Profile) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if profile == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, openAIWSTLSProfileContextKey{}, profile)
+}
+
+func openAIWSTLSProfileFromContext(ctx context.Context) *tlsfingerprint.Profile {
+	if ctx == nil {
+		return nil
+	}
+	profile, _ := ctx.Value(openAIWSTLSProfileContextKey{}).(*tlsfingerprint.Profile)
+	return profile
+}
+
+// cloneTLSProfileForWebSocket 深拷贝 TLS 指纹配置并将 ALPN 强制钳制为 ["http/1.1"]。
+// coder/websocket 基于 RFC 6455 HTTP/1.1 Upgrade 握手，若透传 "h2" 会导致对端协商出
+// HTTP/2 后在收到 HTTP/1.1 Upgrade 报文时立即断连。
+func cloneTLSProfileForWebSocket(profile *tlsfingerprint.Profile) *tlsfingerprint.Profile {
+	if profile == nil {
+		return nil
+	}
+	cloned := &tlsfingerprint.Profile{
+		Name:                profile.Name,
+		CipherSuites:        append([]uint16(nil), profile.CipherSuites...),
+		Curves:              append([]uint16(nil), profile.Curves...),
+		PointFormats:        append([]uint16(nil), profile.PointFormats...),
+		EnableGREASE:        profile.EnableGREASE,
+		SignatureAlgorithms: append([]uint16(nil), profile.SignatureAlgorithms...),
+		ALPNProtocols:       []string{"http/1.1"},
+		SupportedVersions:   append([]uint16(nil), profile.SupportedVersions...),
+		KeyShareGroups:      append([]uint16(nil), profile.KeyShareGroups...),
+		PSKModes:            append([]uint16(nil), profile.PSKModes...),
+		Extensions:          append([]uint16(nil), profile.Extensions...),
+	}
+	return cloned
+}
+
+// openAIWSTLSProfileFingerprintKey 生成 WS 生效 TLS 指纹参数的稳定摘要，
+// 供拨号器 Transport 缓存与 WS 连接池分桶共用（ALPN 在 WS 路径恒为 http/1.1，不计入差异）。
+func openAIWSTLSProfileFingerprintKey(profile *tlsfingerprint.Profile) string {
+	if profile == nil {
+		return ""
+	}
+	h := sha256.New()
+	_, _ = io.WriteString(h, profile.Name)
+	if profile.EnableGREASE {
+		_, _ = h.Write([]byte{1})
+	} else {
+		_, _ = h.Write([]byte{0})
+	}
+	writeUint16Slice := func(values []uint16) {
+		var lenBuf [4]byte
+		binary.BigEndian.PutUint32(lenBuf[:], uint32(len(values)))
+		_, _ = h.Write(lenBuf[:])
+		var itemBuf [2]byte
+		for _, v := range values {
+			binary.BigEndian.PutUint16(itemBuf[:], v)
+			_, _ = h.Write(itemBuf[:])
+		}
+	}
+	writeUint16Slice(profile.CipherSuites)
+	writeUint16Slice(profile.Curves)
+	writeUint16Slice(profile.PointFormats)
+	writeUint16Slice(profile.SignatureAlgorithms)
+	writeUint16Slice(profile.SupportedVersions)
+	writeUint16Slice(profile.KeyShareGroups)
+	writeUint16Slice(profile.PSKModes)
+	writeUint16Slice(profile.Extensions)
+	sum := h.Sum(nil)
+	return hex.EncodeToString(sum[:16])
+}
+
 func (d *coderOpenAIWSClientDialer) Dial(
 	ctx context.Context,
 	wsURL string,
@@ -132,7 +214,14 @@ func (d *coderOpenAIWSClientDialer) Dial(
 			return true
 		},
 	}
-	if proxy := strings.TrimSpace(proxyURL); proxy != "" {
+	proxy := strings.TrimSpace(proxyURL)
+	if tlsProfile := openAIWSTLSProfileFromContext(ctx); tlsProfile != nil {
+		tlsClient, err := d.tlsHTTPClient(proxy, cloneTLSProfileForWebSocket(tlsProfile))
+		if err != nil {
+			return nil, 0, nil, err
+		}
+		opts.HTTPClient = tlsClient
+	} else if proxy != "" {
 		proxyClient, err := d.proxyHTTPClient(proxy)
 		if err != nil {
 			return nil, 0, nil, err
@@ -204,6 +293,68 @@ func (d *coderOpenAIWSClientDialer) proxyHTTPClient(proxy string) (*http.Client,
 	d.ensureProxyClientCapacityLocked()
 	d.proxyMisses.Add(1)
 	return client, nil
+}
+
+func (d *coderOpenAIWSClientDialer) tlsHTTPClient(proxy string, wsProfile *tlsfingerprint.Profile) (*http.Client, error) {
+	if d == nil {
+		return nil, errors.New("openai ws dialer is nil")
+	}
+	if wsProfile == nil {
+		return nil, errors.New("tls profile is nil")
+	}
+	normalizedProxy := strings.TrimSpace(proxy)
+	var parsedProxyURL *url.URL
+	if normalizedProxy != "" {
+		var err error
+		parsedProxyURL, err = url.Parse(normalizedProxy)
+		if err != nil {
+			return nil, fmt.Errorf("invalid proxy url: %w", err)
+		}
+	}
+	cacheKey := "tls\x00" + openAIWSTLSProfileFingerprintKey(wsProfile) + "\x00" + normalizedProxy
+	now := time.Now().UnixNano()
+
+	d.proxyMu.Lock()
+	defer d.proxyMu.Unlock()
+	if entry, ok := d.proxyClients[cacheKey]; ok && entry != nil && entry.client != nil {
+		entry.lastUsedUnixNano = now
+		d.proxyHits.Add(1)
+		return entry.client, nil
+	}
+	d.cleanupProxyClientsLocked(now)
+	transport := buildOpenAIWSTransportWithTLSFingerprint(parsedProxyURL, wsProfile)
+	client := &http.Client{Transport: transport}
+	d.proxyClients[cacheKey] = &openAIWSProxyClientEntry{
+		client:           client,
+		lastUsedUnixNano: now,
+	}
+	d.ensureProxyClientCapacityLocked()
+	d.proxyMisses.Add(1)
+	return client, nil
+}
+
+func buildOpenAIWSTransportWithTLSFingerprint(proxyURL *url.URL, wsProfile *tlsfingerprint.Profile) *http.Transport {
+	transport := &http.Transport{
+		MaxIdleConns:        openAIWSProxyTransportMaxIdleConns,
+		MaxIdleConnsPerHost: openAIWSProxyTransportMaxIdleConnsPerHost,
+		IdleConnTimeout:     openAIWSProxyTransportIdleConnTimeout,
+		TLSHandshakeTimeout: 10 * time.Second,
+		ForceAttemptHTTP2:   false,
+	}
+	if proxyURL == nil {
+		transport.DialTLSContext = tlsfingerprint.NewDialer(wsProfile, nil).DialTLSContext
+		return transport
+	}
+	switch strings.ToLower(proxyURL.Scheme) {
+	case "socks5", "socks5h":
+		transport.DialTLSContext = tlsfingerprint.NewSOCKS5ProxyDialer(wsProfile, proxyURL).DialTLSContext
+	case "http":
+		transport.DialTLSContext = tlsfingerprint.NewHTTPProxyDialer(wsProfile, proxyURL).DialTLSContext
+	default:
+		// https 代理无法使用明文 CONNECT 序言建立 uTLS 隧道，回退标准代理路由。
+		transport.Proxy = http.ProxyURL(proxyURL)
+	}
+	return transport
 }
 
 func (d *coderOpenAIWSClientDialer) cleanupProxyClientsLocked(nowUnixNano int64) {

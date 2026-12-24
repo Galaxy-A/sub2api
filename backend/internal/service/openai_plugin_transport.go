@@ -1,6 +1,25 @@
 package service
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
+)
+
+// resolveOpenAIAccountTLSProfile 解析账号身份模板绑定的 TLS 指纹 profile。
+// 仅 OpenAI Codex 协议账号且模板声明 tls_profile_id 时生效；未绑定或模板
+// 未声明返回 nil，走普通 Do 路径（与账号级 enable_tls_fingerprint 的
+// Anthropic 门禁相互独立）。
+func resolveOpenAIAccountTLSProfile(account *Account, service *TLSFingerprintProfileService) *tlsfingerprint.Profile {
+	if account == nil || service == nil || !account.UsesOpenAICodexProtocol() {
+		return nil
+	}
+	p := resolveOpenAIIdentityProfileForAccount(account)
+	if p == nil || p.TLSProfileID == nil || *p.TLSProfileID <= 0 {
+		return nil
+	}
+	return service.GetProfileByID(*p.TLSProfileID)
+}
 
 func (s *OpenAIGatewayService) SetPluginManager(manager *PluginManager) {
 	s.pluginManager = manager
@@ -20,6 +39,9 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 	if err := applyCodexRequestCompression(request, account); err != nil {
 		return nil, err
 	}
+	if profile := resolveOpenAIAccountTLSProfile(account, s.tlsFPProfileService); profile != nil {
+		return s.httpUpstream.DoWithTLS(request, proxyURL, account.ID, account.Concurrency, profile)
+	}
 	return s.httpUpstream.Do(request, proxyURL, account.ID, account.Concurrency)
 }
 
@@ -36,6 +58,9 @@ func (s *AccountTestService) doOpenAIAccountTestUpstream(
 		if handled {
 			return response, err
 		}
+	}
+	if profile := resolveOpenAIAccountTLSProfile(account, s.tlsFPProfileService); profile != nil {
+		return s.httpUpstream.DoWithTLS(request, proxyURL, account.ID, account.Concurrency, profile)
 	}
 	if useTLSFallback {
 		return s.httpUpstream.DoWithTLS(

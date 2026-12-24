@@ -105,6 +105,17 @@
           </button>
         </div>
       </div>
+      <div v-if="usesProbePart" class="rounded-lg border border-violet-100 bg-violet-50/50 p-3 dark:border-violet-500/20 dark:bg-violet-500/10">
+        <label class="flex items-center justify-between gap-3">
+          <span class="input-label mb-0">{{ t('admin.dubias.monitorConfig') }}</span>
+          <Toggle v-model="fingerprintConfig.enabled" />
+        </label>
+        <div v-if="fingerprintConfig.enabled" class="mt-3 grid gap-3 sm:grid-cols-2">
+          <Select v-model="fingerprintIntervalValue" :options="fingerprintIntervalOptions" :placeholder="t('admin.dubias.interval')" />
+          <label class="flex items-center gap-2 text-sm"><input v-model="fingerprintConfig.options.relaxed" type="checkbox" />{{ t('admin.dubias.options.relaxed') }}</label>
+          <label class="flex items-center gap-2 text-sm"><input v-model="fingerprintConfig.options.share_stats" type="checkbox" />{{ t('admin.dubias.options.shareStats') }}</label>
+        </div>
+      </div>
 
       <div v-if="usesProbePart">
         <label class="input-label">
@@ -250,6 +261,7 @@ import type {
   UpdateParams,
 } from '@/api/admin/channelMonitor'
 import type { ChannelMonitorTemplate } from '@/api/admin/channelMonitorTemplate'
+import { defaultOptions as defaultDubiasOptions, type DubiasMonitorConfig } from '@/api/admin/dubias'
 import type { ApiKey } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Toggle from '@/components/common/Toggle.vue'
@@ -360,6 +372,25 @@ const form = reactive<MonitorForm>({
   body_override_mode: 'off',
   body_override: null,
 })
+const fingerprintConfig = reactive<DubiasMonitorConfig>({
+  enabled: false, interval_seconds: 86400, options: defaultDubiasOptions(PROVIDER_ANTHROPIC, false),
+})
+
+function resetFingerprintConfig(provider: Provider = form.provider, apiMode: APIMode = form.api_mode) {
+  fingerprintConfig.enabled = false
+  fingerprintConfig.interval_seconds = 86400
+  Object.assign(fingerprintConfig.options, defaultDubiasOptions(provider, provider === PROVIDER_OPENAI && apiMode === API_MODE_RESPONSES))
+}
+const fingerprintIntervalValue = computed<string>({
+  get: () => String(fingerprintConfig.interval_seconds),
+  set: value => { fingerprintConfig.interval_seconds = Number(value) },
+})
+const fingerprintIntervalOptions = [
+  { value: '21600', label: t('admin.dubias.intervals.h6') },
+  { value: '43200', label: t('admin.dubias.intervals.h12') },
+  { value: '86400', label: t('admin.dubias.intervals.h24') },
+  { value: '259200', label: t('admin.dubias.intervals.h72') },
+]
 
 // quota / quota_probe 需要关联账号；probe / quota_probe 需要探活字段。
 const usesQuotaMode = computed(() => form.check_mode !== CHECK_MODE_PROBE)
@@ -463,6 +494,7 @@ function clearRequestSnapshot() {
   form.extra_headers = {}
   form.body_override_mode = 'off'
   form.body_override = null
+  resetFingerprintConfig()
 }
 
 interface ProviderOption {
@@ -748,6 +780,7 @@ function resetForm() {
   form.extra_headers = {}
   form.body_override_mode = 'off'
   form.body_override = null
+  resetFingerprintConfig(PROVIDER_ANTHROPIC, API_MODE_CHAT_COMPLETIONS)
   suppressFormWatchers = false
 }
 
@@ -770,6 +803,13 @@ function loadFromMonitor(m: ChannelMonitor) {
   form.extra_headers = { ...(m.extra_headers || {}) }
   form.body_override_mode = m.body_override_mode || 'off'
   form.body_override = m.body_override ? { ...m.body_override } : null
+  const fp = m.fingerprint_config ?? m.fingerprint
+  resetFingerprintConfig(m.provider, form.api_mode)
+  if (fp) {
+    fingerprintConfig.enabled = fp.enabled
+    fingerprintConfig.interval_seconds = fp.interval_seconds || 86400
+    Object.assign(fingerprintConfig.options, fp.options)
+  }
   suppressFormWatchers = false
 }
 
@@ -838,6 +878,13 @@ function buildPayload(): CreateParams {
     extra_headers: form.extra_headers,
     body_override_mode: form.body_override_mode,
     body_override: form.body_override,
+    fingerprint_config: usesProbePart.value ? {
+      ...fingerprintConfig,
+      options: {
+        ...fingerprintConfig.options,
+        format: defaultDubiasOptions(form.provider, form.provider === PROVIDER_OPENAI && form.api_mode === API_MODE_RESPONSES).format,
+      },
+    } : undefined,
   }
 }
 

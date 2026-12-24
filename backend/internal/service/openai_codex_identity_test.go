@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/model"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/stretchr/testify/require"
 )
@@ -120,74 +121,103 @@ func TestEnforceCodexIdentityHeaders(t *testing.T) {
 	}
 }
 
-// 账号级自定义 UA 是管理员的显式配置，仍然生效；但它只贡献客户端名与 OS / 架构 / 终端指纹，
-// originator 与版本段一律由规范身份重建，不允许出现自相矛盾或陈旧的身份。
+// 账号绑定模板是管理员的显式配置：originator 与版本段按模板声明重建，
+// 不允许出现自相矛盾或陈旧的身份。
 func TestEnforceCodexIdentityHeadersWithAccountOverrideUA(t *testing.T) {
-	t.Run("官方形态覆写 UA 保留指纹但重建版本段", func(t *testing.T) {
+	t.Run("官方形态模板保留指纹但重建版本段", func(t *testing.T) {
+		SetOpenAIIdentityProfileBoundResolver(func(id int64) *model.OpenAIIdentityProfile {
+			return &model.OpenAIIdentityProfile{
+				ID:              id,
+				IdentityMode:    model.OpenAIIdentityProfileModeCodex,
+				Originator:      "codex_vscode",
+				UASuffix:        " (Ubuntu 22.4.0; x86_64) vscode",
+				VersionSource:   model.OpenAIIdentityProfileVersionAutoSync,
+				FingerprintMode: model.OpenAIIdentityProfileFingerprintOff,
+			}
+		})
+		t.Cleanup(func() { SetOpenAIIdentityProfileBoundResolver(nil) })
+
 		h := make(http.Header)
 		h.Set("originator", "codex-tui")
 		h.Set("user-agent", "luna/1.0.0")
 		h.Set("version", "2.1.0")
-
-		enforceCodexIdentityHeadersWithUA(h, "codex_vscode/0.150.0 (Ubuntu 22.4.0; x86_64) vscode")
+		enforceCodexIdentityHeadersWithAccount(h, &Account{Extra: map[string]any{"openai_identity_profile_id": float64(1)}})
 
 		require.Equal(t, "codex_vscode", h.Get("originator"))
 		require.Equal(t, "codex_vscode/"+codexCLIVersion+" (Ubuntu 22.4.0; x86_64) vscode", h.Get("user-agent"))
 		require.Equal(t, codexCLIVersion, h.Get("version"))
 	})
 
-	t.Run("非官方形态覆写 UA 回退规范身份", func(t *testing.T) {
+	t.Run("非官方形态模板回退规范身份", func(t *testing.T) {
+		SetOpenAIIdentityProfileBoundResolver(func(id int64) *model.OpenAIIdentityProfile {
+			return &model.OpenAIIdentityProfile{
+				ID:              id,
+				IdentityMode:    model.OpenAIIdentityProfileModeCodex,
+				Originator:      "luna",
+				UASuffix:        codexCLIUserAgentSuffix,
+				VersionSource:   model.OpenAIIdentityProfileVersionAutoSync,
+				FingerprintMode: model.OpenAIIdentityProfileFingerprintOff,
+			}
+		})
+		t.Cleanup(func() { SetOpenAIIdentityProfileBoundResolver(nil) })
+
 		h := make(http.Header)
 		h.Set("originator", "codex_cli_rs")
-
-		enforceCodexIdentityHeadersWithUA(h, "luna/1.0.0")
+		enforceCodexIdentityHeadersWithAccount(h, &Account{Extra: map[string]any{"openai_identity_profile_id": float64(2)}})
 
 		require.Equal(t, openai.CodexDefaultOriginator, h.Get("originator"))
 		require.Equal(t, codexCLIUserAgent, h.Get("user-agent"))
 		require.Equal(t, codexCLIVersion, h.Get("version"))
 	})
 
-	// 回归：覆写 UA 填写于某个历史版本时，其版本段必须被重建而不是逐字沿用——
+	// 回归：模板冻结在某个历史版本时，manual 之外的来源必须跟随版本链，
 	// 否则这条配置会绕过版本自动同步，把出站身份永久钉死在陈旧版本上，
 	// 稳定落在上游优先降载的那一侧（UA 与 version 头也不再同源）。
-	t.Run("陈旧覆写 UA 的版本段被重建", func(t *testing.T) {
-		h := make(http.Header)
-		h.Set("originator", "codex_cli_rs")
-
-		enforceCodexIdentityHeadersWithUA(h, "codex_cli_rs/0.125.0 (Ubuntu 22.4.0; x86_64) xterm-256color")
-
-		require.Equal(t, "codex_cli_rs", h.Get("originator"))
-		require.Equal(t, "codex_cli_rs/"+codexCLIVersion+" (Ubuntu 22.4.0; x86_64) xterm-256color", h.Get("user-agent"))
-		require.Equal(t, codexCLIVersion, h.Get("version"))
-		require.NotContains(t, h.Get("user-agent"), "0.125.0")
-	})
-
-	// 陈旧覆写 UA 同样跟随自动同步到的新版本，无需管理员重新编辑那条 UA。
-	t.Run("陈旧覆写 UA 跟随同步版本", func(t *testing.T) {
-		SetCodexCanonicalUserAgentResolver(func() string {
+	t.Run("模板冻结版本跟随同步版本", func(t *testing.T) {
+		SetCodexCanonicalVersionResolver(func() string {
 			return "codex_cli_rs/0.200.1" + codexCLIUserAgentSuffix
 		})
-		t.Cleanup(func() { SetCodexCanonicalUserAgentResolver(nil) })
+		t.Cleanup(func() { SetCodexCanonicalVersionResolver(nil) })
+		SetOpenAIIdentityProfileBoundResolver(func(id int64) *model.OpenAIIdentityProfile {
+			return &model.OpenAIIdentityProfile{
+				ID:              id,
+				IdentityMode:    model.OpenAIIdentityProfileModeCodex,
+				Originator:      "codex_cli_rs",
+				UASuffix:        codexCLIUserAgentSuffix,
+				VersionSource:   model.OpenAIIdentityProfileVersionAutoSync,
+				FingerprintMode: model.OpenAIIdentityProfileFingerprintOff,
+			}
+		})
+		t.Cleanup(func() { SetOpenAIIdentityProfileBoundResolver(nil) })
 
 		h := make(http.Header)
 		h.Set("originator", "codex_cli_rs")
-
-		enforceCodexIdentityHeadersWithUA(h, "codex-tui/0.125.0 (Mac OS X 14.0; arm64) iTerm")
+		enforceCodexIdentityHeadersWithAccount(h, &Account{Extra: map[string]any{"openai_identity_profile_id": float64(3)}})
 
 		require.Equal(t, openai.CodexCLIOriginator, h.Get("originator"))
-		require.Equal(t, "codex_cli_rs/0.200.1 (Mac OS X 14.0; arm64) iTerm", h.Get("user-agent"))
+		require.Equal(t, "codex_cli_rs/0.200.1"+codexCLIUserAgentSuffix, h.Get("user-agent"))
 		require.Equal(t, "0.200.1", h.Get("version"))
 	})
 }
 
-// 规范身份跟随注入的解析器（后台面板 UA / 自动同步版本号），无需重启或发版。
+// 规范身份跟随注入的全局默认模板（后台面板配置 / 自动同步版本号），无需重启或发版。
 //
 // 不得给本用例加 t.Parallel()：它改写进程级解析器。
 func TestEnforceCodexIdentityHeadersFollowsCanonicalResolver(t *testing.T) {
-	SetCodexCanonicalUserAgentResolver(func() string {
-		return "codex_cli_rs/0.200.1 (Ubuntu 22.4.0; x86_64) xterm-256color"
+	SetOpenAIIdentityProfileResolver(func() *model.OpenAIIdentityProfile {
+		return &model.OpenAIIdentityProfile{
+			IdentityMode:    model.OpenAIIdentityProfileModeCodex,
+			Originator:      "codex_cli_rs",
+			UASuffix:        codexCLIUserAgentSuffix,
+			VersionSource:   model.OpenAIIdentityProfileVersionAutoSync,
+			FingerprintMode: model.OpenAIIdentityProfileFingerprintOff,
+		}
 	})
-	t.Cleanup(func() { SetCodexCanonicalUserAgentResolver(nil) })
+	t.Cleanup(func() { SetOpenAIIdentityProfileResolver(nil) })
+	SetCodexCanonicalVersionResolver(func() string {
+		return "codex_cli_rs/0.200.1" + codexCLIUserAgentSuffix
+	})
+	t.Cleanup(func() { SetCodexCanonicalVersionResolver(nil) })
 
 	h := make(http.Header)
 	h.Set("originator", "codex-tui")
@@ -205,8 +235,16 @@ func TestEnforceCodexIdentityHeadersFollowsCanonicalResolver(t *testing.T) {
 //
 // 不得给本用例加 t.Parallel()：它改写进程级解析器。
 func TestEnforceCodexIdentityHeadersRejectsInvalidCanonicalUA(t *testing.T) {
-	SetCodexCanonicalUserAgentResolver(func() string { return "not-a-codex-client" })
-	t.Cleanup(func() { SetCodexCanonicalUserAgentResolver(nil) })
+	SetOpenAIIdentityProfileResolver(func() *model.OpenAIIdentityProfile {
+		return &model.OpenAIIdentityProfile{
+			IdentityMode:    model.OpenAIIdentityProfileModeCodex,
+			Originator:      "not-a-codex-client",
+			UASuffix:        codexCLIUserAgentSuffix,
+			VersionSource:   model.OpenAIIdentityProfileVersionAutoSync,
+			FingerprintMode: model.OpenAIIdentityProfileFingerprintOff,
+		}
+	})
+	t.Cleanup(func() { SetOpenAIIdentityProfileResolver(nil) })
 
 	h := make(http.Header)
 	h.Set("originator", "codex_cli_rs")
@@ -324,10 +362,20 @@ func TestBuildCodexCLIUserAgent(t *testing.T) {
 }
 
 func TestCodexCanonicalUserAgentFollowsResolver(t *testing.T) {
-	SetCodexCanonicalUserAgentResolver(func() string {
+	SetOpenAIIdentityProfileResolver(func() *model.OpenAIIdentityProfile {
+		return &model.OpenAIIdentityProfile{
+			IdentityMode:    model.OpenAIIdentityProfileModeCodex,
+			Originator:      "codex_cli_rs",
+			UASuffix:        codexCLIUserAgentSuffix,
+			VersionSource:   model.OpenAIIdentityProfileVersionAutoSync,
+			FingerprintMode: model.OpenAIIdentityProfileFingerprintOff,
+		}
+	})
+	t.Cleanup(func() { SetOpenAIIdentityProfileResolver(nil) })
+	SetCodexCanonicalVersionResolver(func() string {
 		return "codex_cli_rs/0.200.1" + codexCLIUserAgentSuffix
 	})
-	t.Cleanup(func() { SetCodexCanonicalUserAgentResolver(nil) })
+	t.Cleanup(func() { SetCodexCanonicalVersionResolver(nil) })
 
 	require.Equal(t, "codex_cli_rs/0.200.1"+codexCLIUserAgentSuffix, CodexCanonicalUserAgent())
 	require.Equal(t, "0.200.1", CodexCanonicalClientVersion())
@@ -341,7 +389,8 @@ func TestCodexCanonicalUserAgentFollowsResolver(t *testing.T) {
 }
 
 func TestCodexCanonicalUserAgentFallsBackWithoutResolver(t *testing.T) {
-	SetCodexCanonicalUserAgentResolver(nil)
+	SetOpenAIIdentityProfileResolver(nil)
+	SetCodexCanonicalVersionResolver(nil)
 
 	require.Equal(t, codexCLIUserAgent, CodexCanonicalUserAgent())
 	require.Equal(t, codexCLIVersion, CodexCanonicalClientVersion())

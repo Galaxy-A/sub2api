@@ -1473,5 +1473,91 @@ export default {
       loadFailed: '加载模板失败',
       saveFailed: '保存模板失败',
       deleteFailed: '删除模板失败'
+    },
+
+    // OpenAI 身份模板
+    openaiIdentityProfiles: {
+      title: 'OpenAI 身份模板',
+      description: '管理 OpenAI 客户端身份伪装模板：全局默认唯一生效，账号级由账号绑定单值选用',
+      createProfile: '创建模板',
+      editProfile: '编辑模板',
+      deleteProfile: '删除模板',
+      setDefault: '设为全局默认',
+      builtin: '内置',
+      versionBuiltin: '内置常量',
+      noProfiles: '暂无模板',
+      createFirstProfile: '创建你的第一个身份模板',
+
+      scope: {
+        global: '全局',
+        account: '账号'
+      },
+
+      identityMode: {
+        codex: 'Codex 官方形态',
+        custom: '私有自定义'
+      },
+
+      versionSource: {
+        manual: '手动冻结',
+        auto_sync: '自动同步',
+        builtin: '内置常量'
+      },
+
+      fingerprintMode: {
+        off: '关闭',
+        device: '设备级',
+        session: '会话级',
+        full: '全量'
+      },
+
+      columns: {
+        name: '名称',
+        scope: '作用域',
+        originator: 'Originator',
+        version: '版本',
+        fingerprint: '指纹收敛',
+        default: '默认',
+        actions: '操作'
+      },
+
+      form: {
+        name: '模板名称',
+        namePlaceholder: '例如 私有 Codex 客户端 A',
+        scope: '作用域',
+        description: '描述',
+        descriptionPlaceholder: '可选的模板描述',
+        identityMode: '身份模式',
+        identityModeHint: 'codex 走官方身份配对收口；custom 为完全自定义（originator 与 UA 由模板声明）',
+        originator: 'Originator',
+        versionSource: '版本来源',
+        versionSourceHint: 'manual 冻结指定版本；auto_sync 跟随版本链；builtin 用编译期常量',
+        clientVersion: '客户端版本',
+        clientVersionPlaceholder: '例如 0.177.3（仅 manual 生效）',
+        uaSuffix: 'UA 后缀',
+        uaSuffixPlaceholder: '例如  (Ubuntu 22.4.0; x86_64) xterm-256color',
+        uaSuffixHint: '拼在版本号后的 OS / 架构 / 终端指纹',
+        uaTrailer: 'UA 尾组',
+        uaTrailerPlaceholder: '例如 (my-client; 0.177.3)',
+        uaTrailerHint: '可选的尾部括号组，追加在 UA 末尾',
+        deviceId: '设备 ID',
+        deviceIdPlaceholder: '可选，指纹收敛时作为恒定 installation_id',
+        fingerprintMode: '指纹收敛',
+        identityNamespace: '身份命名空间',
+        identityNamespacePlaceholder: '可选，留空按账号凭据自动派生',
+        tlsProfile: 'TLS 指纹模板',
+        tlsProfileNone: '不绑定'
+      },
+
+      deleteConfirm: '删除模板',
+      deleteConfirmMessage: '确定要删除模板 "{name}" 吗？绑定此模板的账号将回退到全局默认模板。',
+      createSuccess: '模板创建成功',
+      updateSuccess: '模板更新成功',
+      deleteSuccess: '模板删除成功',
+      defaultSetSuccess: '全局默认已更新',
+      defaultSetFailed: '设置全局默认失败',
+      loadFailed: '加载模板失败',
+      saveFailed: '保存模板失败',
+      deleteFailed: '删除模板失败'
     }
 }

@@ -32,6 +32,13 @@
         class="w-40"
         @change="$emit('reload')"
       />
+      <Select
+        v-model="fingerprintStatus"
+        :options="fingerprintOptions"
+        :placeholder="t('admin.dubias.monitorFingerprint')"
+        class="w-44"
+        @change="$emit('reload')"
+      />
     </div>
 
     <!-- Right: Actions -->
@@ -94,6 +101,7 @@ defineEmits<{
 const search = defineModel<string>('search', { required: true })
 const provider = defineModel<Provider | ''>('provider', { required: true })
 const enabled = defineModel<'' | 'true' | 'false'>('enabled', { required: true })
+const fingerprintStatus = defineModel<'' | 'alert' | 'match' | 'mismatch' | 'low' | 'unchecked'>('fingerprintStatus', { default: '' })
 
 const { t } = useI18n()
 
@@ -116,5 +124,13 @@ const enabledFilterOptions = computed(() => [
   { value: '', label: t('admin.channelMonitor.allStatus') },
   { value: 'true', label: t('admin.channelMonitor.onlyEnabled') },
   { value: 'false', label: t('admin.channelMonitor.onlyDisabled') },
+])
+const fingerprintOptions = computed(() => [
+  { value: '', label: t('admin.dubias.monitorFingerprint') },
+  { value: 'alert', label: t('admin.dubias.alert') },
+  { value: 'match', label: t('admin.dubias.match') },
+  { value: 'mismatch', label: t('admin.dubias.mismatch') },
+  { value: 'low', label: t('admin.dubias.low') },
+  { value: 'unchecked', label: t('admin.dubias.unchecked') },
 ])
 </script>

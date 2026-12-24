@@ -325,6 +325,17 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 		if profileID := a.GetTLSFingerprintProfileID(); profileID > 0 {
 			out.TLSFingerprintProfileID = &profileID
 		}
+	}
+
+	// OpenAI 身份模板绑定（仅 OpenAI OAuth/SetupToken 账号有效）
+	if a.IsOpenAIOAuthLike() {
+		// OpenAI 身份模板 ID
+		if profileID := a.GetOpenAIIdentityProfileID(); profileID > 0 {
+			out.OpenAIIdentityProfileID = &profileID
+		}
+	}
+
+	if a.IsAnthropicOAuthOrSetupToken() {
 		// 会话ID伪装开关
 		if a.IsSessionIDMaskingEnabled() {
 			enabled := true
@@ -485,7 +496,8 @@ func AccountListItemFromAccount(a *Account) *AccountListItem {
 		MaxSessions: a.MaxSessions, SessionIdleTimeoutMin: a.SessionIdleTimeoutMin, BaseRPM: a.BaseRPM,
 		RPMStrategy: a.RPMStrategy, RPMStickyBuffer: a.RPMStickyBuffer, UserMsgQueueMode: a.UserMsgQueueMode,
 		EnableTLSFingerprint: a.EnableTLSFingerprint, TLSFingerprintProfileID: a.TLSFingerprintProfileID,
-		EnableSessionIDMasking: a.EnableSessionIDMasking, CacheTTLOverrideEnabled: a.CacheTTLOverrideEnabled,
+		OpenAIIdentityProfileID: a.OpenAIIdentityProfileID,
+		EnableSessionIDMasking:  a.EnableSessionIDMasking, CacheTTLOverrideEnabled: a.CacheTTLOverrideEnabled,
 		CacheTTLOverrideTarget: a.CacheTTLOverrideTarget, CustomBaseURLEnabled: a.CustomBaseURLEnabled,
 		CustomBaseURL: a.CustomBaseURL, QuotaLimit: a.QuotaLimit, QuotaUsed: a.QuotaUsed,
 		QuotaDailyLimit: a.QuotaDailyLimit, QuotaDailyUsed: a.QuotaDailyUsed, QuotaWeeklyLimit: a.QuotaWeeklyLimit,

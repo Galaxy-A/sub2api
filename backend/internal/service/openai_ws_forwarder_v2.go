@@ -217,6 +217,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 			}
 			return ""
 		}(),
+		TLSProfile: resolveOpenAIAccountTLSProfile(account, s.tlsFPProfileService),
 	})
 	if err != nil {
 		var agentDialErr *openAIWSDialError

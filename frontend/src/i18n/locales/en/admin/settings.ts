@@ -1479,5 +1479,91 @@ export default {
       loadFailed: 'Failed to load profiles',
       saveFailed: 'Failed to save profile',
       deleteFailed: 'Failed to delete profile'
+    },
+
+    // OpenAI Identity Profiles
+    openaiIdentityProfiles: {
+      title: 'OpenAI Identity Profiles',
+      description: 'Manage OpenAI client identity spoofing profiles: one global default applies everywhere, account-level profiles bind per account',
+      createProfile: 'Create Profile',
+      editProfile: 'Edit Profile',
+      deleteProfile: 'Delete Profile',
+      setDefault: 'Set as Global Default',
+      builtin: 'Built-in',
+      versionBuiltin: 'Built-in constant',
+      noProfiles: 'No profiles configured',
+      createFirstProfile: 'Create your first identity profile',
+
+      scope: {
+        global: 'Global',
+        account: 'Account'
+      },
+
+      identityMode: {
+        codex: 'Codex official shape',
+        custom: 'Private custom'
+      },
+
+      versionSource: {
+        manual: 'Manual freeze',
+        auto_sync: 'Auto sync',
+        builtin: 'Built-in constant'
+      },
+
+      fingerprintMode: {
+        off: 'Off',
+        device: 'Device',
+        session: 'Session',
+        full: 'Full'
+      },
+
+      columns: {
+        name: 'Name',
+        scope: 'Scope',
+        originator: 'Originator',
+        version: 'Version',
+        fingerprint: 'Fingerprint',
+        default: 'Default',
+        actions: 'Actions'
+      },
+
+      form: {
+        name: 'Profile Name',
+        namePlaceholder: 'e.g. Private Codex Client A',
+        scope: 'Scope',
+        description: 'Description',
+        descriptionPlaceholder: 'Optional description for this profile',
+        identityMode: 'Identity Mode',
+        identityModeHint: 'codex pairs the official identity triple; custom declares originator and UA entirely',
+        originator: 'Originator',
+        versionSource: 'Version Source',
+        versionSourceHint: 'manual freezes a version; auto_sync follows the version chain; builtin uses the compile-time constant',
+        clientVersion: 'Client Version',
+        clientVersionPlaceholder: 'e.g. 0.177.3 (manual only)',
+        uaSuffix: 'UA Suffix',
+        uaSuffixPlaceholder: 'e.g.  (Ubuntu 22.4.0; x86_64) xterm-256color',
+        uaSuffixHint: 'OS / arch / terminal fingerprint appended after the version',
+        uaTrailer: 'UA Trailer',
+        uaTrailerPlaceholder: 'e.g. (my-client; 0.177.3)',
+        uaTrailerHint: 'Optional trailing parenthetical group appended to the UA',
+        deviceId: 'Device ID',
+        deviceIdPlaceholder: 'Optional, used as constant installation_id when fingerprint convergence is on',
+        fingerprintMode: 'Fingerprint Convergence',
+        identityNamespace: 'Identity Namespace',
+        identityNamespacePlaceholder: 'Optional, derived from account credentials when empty',
+        tlsProfile: 'TLS Fingerprint Profile',
+        tlsProfileNone: 'None'
+      },
+
+      deleteConfirm: 'Delete Profile',
+      deleteConfirmMessage: 'Are you sure you want to delete profile "{name}"? Accounts bound to this profile will fall back to the global default.',
+      createSuccess: 'Profile created successfully',
+      updateSuccess: 'Profile updated successfully',
+      deleteSuccess: 'Profile deleted successfully',
+      defaultSetSuccess: 'Global default updated',
+      defaultSetFailed: 'Failed to set global default',
+      loadFailed: 'Failed to load profiles',
+      saveFailed: 'Failed to save profile',
+      deleteFailed: 'Failed to delete profile'
     }
 }

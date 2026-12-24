@@ -27,8 +27,10 @@ import apiKeysAPI from './apiKeys'
 import scheduledTestsAPI from './scheduledTests'
 import backupAPI from './backup'
 import tlsFingerprintProfileAPI from './tlsFingerprintProfile'
+import openAIIdentityProfileAPI from './openaiIdentityProfile'
 import channelsAPI from './channels'
 import channelMonitorAPI from './channelMonitor'
+import dubiasAPI from './dubias'
 import channelMonitorTemplateAPI from './channelMonitorTemplate'
 import adminPaymentAPI from './payment'
 import affiliatesAPI from './affiliates'
@@ -65,8 +67,10 @@ export const adminAPI = {
   scheduledTests: scheduledTestsAPI,
   backup: backupAPI,
   tlsFingerprintProfiles: tlsFingerprintProfileAPI,
+  openAIIdentityProfiles: openAIIdentityProfileAPI,
   channels: channelsAPI,
   channelMonitor: channelMonitorAPI,
+  dubias: dubiasAPI,
   channelMonitorTemplate: channelMonitorTemplateAPI,
   payment: adminPaymentAPI,
   affiliates: affiliatesAPI,
@@ -101,8 +105,10 @@ export {
   scheduledTestsAPI,
   backupAPI,
   tlsFingerprintProfileAPI,
+  openAIIdentityProfileAPI,
   channelsAPI,
   channelMonitorAPI,
+  dubiasAPI,
   channelMonitorTemplateAPI,
   adminPaymentAPI,
   affiliatesAPI,
@@ -120,6 +126,7 @@ export type { BalanceHistoryItem } from './users'
 export type { ErrorPassthroughRule, CreateRuleRequest, UpdateRuleRequest } from './errorPassthrough'
 export type { BackupAgentHealth, DataManagementConfig } from './dataManagement'
 export type { TLSFingerprintProfile, CreateProfileRequest, UpdateProfileRequest } from './tlsFingerprintProfile'
+export type { OpenAIIdentityProfile, CreateIdentityProfileRequest, UpdateIdentityProfileRequest } from './openaiIdentityProfile'
 export type { ContentModerationConfig, ContentModerationLog, ModerationMode } from './riskControl'
 export type {
   PluginInstallation,

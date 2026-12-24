@@ -53,11 +53,12 @@ type ChannelMonitorRunner struct {
 	parentCtx    context.Context
 	parentCancel context.CancelFunc
 
-	mu      sync.Mutex
-	tasks   map[int64]*scheduledMonitor
-	wg      sync.WaitGroup
-	started bool
-	stopped bool
+	mu       sync.Mutex
+	tasks    map[int64]*scheduledMonitor
+	wg       sync.WaitGroup
+	started  bool
+	stopped  bool
+	stopHook func()
 
 	// inFlight 跟踪正在执行的 monitor.ID。fire 调度前会检查避免重复提交，
 	// 防止单次检测耗时 > interval 时同一 monitor 被并发执行。
@@ -214,6 +215,13 @@ func (r *ChannelMonitorRunner) Unschedule(id int64) {
 	}
 }
 
+// SetStopHook 绑定随调度器一起退出的后台任务。
+func (r *ChannelMonitorRunner) SetStopHook(fn func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stopHook = fn
+}
+
 // Stop 优雅停止：取消所有任务、关闭池。
 func (r *ChannelMonitorRunner) Stop() {
 	if r == nil {
@@ -227,8 +235,12 @@ func (r *ChannelMonitorRunner) Stop() {
 	r.stopped = true
 	r.parentCancel()
 	r.tasks = nil
+	stopHook := r.stopHook
 	r.mu.Unlock()
 
+	if stopHook != nil {
+		stopHook()
+	}
 	r.wg.Wait()
 	r.pool.StopAndWait()
 }

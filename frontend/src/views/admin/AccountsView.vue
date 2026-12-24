@@ -133,6 +133,12 @@
                         </span>
                         <span class="flex-1 text-left">{{ t('admin.tlsFingerprintProfiles.title') }}</span>
                       </button>
+                      <button class="account-tools-menu-item" @click="openOpenAIIdentityProfiles">
+                        <span class="account-tools-menu-icon bg-indigo-100 text-indigo-600 dark:bg-indigo-900/30 dark:text-indigo-300">
+                          <Icon name="badge" size="sm" />
+                        </span>
+                        <span class="flex-1 text-left">{{ t('admin.openaiIdentityProfiles.title') }}</span>
+                      </button>
 
                       <div class="my-2 border-t border-gray-100 dark:border-dark-700"></div>
                       <div class="px-2 py-2">
@@ -243,6 +249,16 @@
                   </template>
                 </HelpTooltip>
                 <span v-else class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+                <button
+                  v-if="fingerprintRecords[row.id]"
+                  type="button"
+                  class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                  :class="fingerprintBadgeClass(fingerprintRecords[row.id].outcome)"
+                  :title="fingerprintTitle(fingerprintRecords[row.id])"
+                  @click.stop="handleFingerprint(row)"
+                >
+                  {{ fingerprintLabel(fingerprintRecords[row.id].outcome) }}
+                </button>
                 <button
                   v-if="row.type === 'apikey' || (row.platform === 'antigravity' && row.type === 'upstream')"
                   type="button"
@@ -472,9 +488,10 @@
     <EditAccountModal :show="showEdit" :account="edAcc" :proxies="proxies" :groups="groups" @close="showEdit = false" @updated="handleAccountUpdated" />
     <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
     <AccountTestModal :show="showTest" :account="testingAcc" @close="closeTestModal" />
+    <DubiasInspectorDrawer :show="showFingerprint" :account="fingerprintAcc" @close="showFingerprint = false" @completed="reloadFingerprintRecords" />
     <AccountStatsModal :show="showStats" :account="statsAcc" @close="closeStatsModal" />
     <ScheduledTestsPanel :show="showSchedulePanel" :account-id="scheduleAcc?.id ?? null" :model-options="scheduleModelOptions" @close="closeSchedulePanel" />
-    <AccountActionMenu :show="menu.show" :account="menu.acc" :anchor-rect="menu.anchorRect" @close="menu.show = false" @test="handleTest" @stats="handleViewStats" @schedule="handleSchedule" @duplicate="handleDuplicateAccount" @reauth="handleReAuth" @refresh-token="handleRefresh" @recover-state="handleRecoverState" @reset-quota="handleResetQuota" @set-privacy="handleSetPrivacy" @create-spark-shadow="handleCreateSparkShadow" />
+    <AccountActionMenu :show="menu.show" :account="menu.acc" :anchor-rect="menu.anchorRect" @close="menu.show = false" @test="handleTest" @fingerprint="handleFingerprint" @stats="handleViewStats" @schedule="handleSchedule" @duplicate="handleDuplicateAccount" @reauth="handleReAuth" @refresh-token="handleRefresh" @recover-state="handleRecoverState" @reset-quota="handleResetQuota" @set-privacy="handleSetPrivacy" @create-spark-shadow="handleCreateSparkShadow" />
     <SyncFromCrsModal :show="showSync" @close="showSync = false" @synced="reload" />
     <ImportDataModal :show="showImportData" @close="showImportData = false" @imported="handleDataImported" />
     <BulkEditAccountModal
@@ -499,6 +516,7 @@
     </ConfirmDialog>
     <ErrorPassthroughRulesModal :show="showErrorPassthrough" @close="showErrorPassthrough = false" />
     <TLSFingerprintProfilesModal :show="showTLSFingerprintProfiles" @close="showTLSFingerprintProfiles = false" />
+    <OpenAIIdentityProfilesModal :show="showOpenAIIdentityProfiles" @close="showOpenAIIdentityProfiles = false" />
     <TotpStepUpDialog :controller="accountExportStepUp" />
   </AppLayout>
 </template>
@@ -531,6 +549,8 @@ import ImportDataModal from '@/components/admin/account/ImportDataModal.vue'
 import ReAuthAccountModal from '@/components/admin/account/ReAuthAccountModal.vue'
 import AccountTestModal from '@/components/admin/account/AccountTestModal.vue'
 import AccountStatsModal from '@/components/admin/account/AccountStatsModal.vue'
+import DubiasInspectorDrawer from '@/features/dubias/components/DubiasInspectorDrawer.vue'
+import type { DubiasFingerprintSummary } from '@/api/admin/dubias'
 import ScheduledTestsPanel from '@/components/admin/account/ScheduledTestsPanel.vue'
 import type { SelectOption } from '@/components/common/Select.vue'
 import AccountStatusIndicator from '@/components/account/AccountStatusIndicator.vue'
@@ -544,6 +564,7 @@ import PlatformTypeBadge from '@/components/common/PlatformTypeBadge.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ErrorPassthroughRulesModal from '@/components/admin/ErrorPassthroughRulesModal.vue'
 import TLSFingerprintProfilesModal from '@/components/admin/TLSFingerprintProfilesModal.vue'
+import OpenAIIdentityProfilesModal from '@/components/admin/OpenAIIdentityProfilesModal.vue'
 import { fetchAllAccountIds } from '@/utils/accountSelection'
 import { buildGrokUsageRefreshKey, buildAccountUsageRefreshKey } from '@/utils/accountUsageRefresh'
 import { formatDateTime, formatRelativeTime } from '@/utils/format'
@@ -620,9 +641,13 @@ const showDeleteDialog = ref(false)
 const showCreateShadowDialog = ref(false)
 const showReAuth = ref(false)
 const showTest = ref(false)
+const showFingerprint = ref(false)
+const fingerprintAcc = ref<Account | null>(null)
+const fingerprintRecords = reactive<Record<number, DubiasFingerprintSummary>>({})
 const showStats = ref(false)
 const showErrorPassthrough = ref(false)
 const showTLSFingerprintProfiles = ref(false)
+const showOpenAIIdentityProfiles = ref(false)
 
 // Proxy account counts change whenever accounts are created, deleted, imported
 // or rebound, so reload them each time a proxy-picking dialog opens. Only a
@@ -1238,6 +1263,7 @@ const load = async (options: AccountLoadOptions = {}) => {
   requestParams.lite = '1'
   await baseLoad()
   if (options.refreshTodayStats !== false) await refreshTodayStatsBatch()
+  await reloadFingerprintRecords()
 }
 
 const reload = async () => {
@@ -1247,6 +1273,7 @@ const reload = async () => {
   pendingTodayStatsRefresh.value = false
   await baseReload()
   await refreshTodayStatsBatch()
+  await reloadFingerprintRecords()
 }
 
 const buildUpstreamBillingRateFilters = () => {
@@ -1457,7 +1484,8 @@ const isAnyModalOpen = computed(() => {
     showStats.value ||
     showSchedulePanel.value ||
     showErrorPassthrough.value ||
-    showTLSFingerprintProfiles.value
+    showTLSFingerprintProfiles.value ||
+    showOpenAIIdentityProfiles.value
   )
 })
 
@@ -1626,6 +1654,11 @@ const openErrorPassthrough = () => {
 const openTLSFingerprintProfiles = () => {
   closeAccountToolsDropdown()
   showTLSFingerprintProfiles.value = true
+}
+
+const openOpenAIIdentityProfiles = () => {
+  closeAccountToolsDropdown()
+  showOpenAIIdentityProfiles.value = true
 }
 
 const syncPendingListChanges = async () => {
@@ -2428,6 +2461,41 @@ const handleTest = async (a: AccountListItem) => {
   if (!account) return
   testingAcc.value = account
   showTest.value = true
+}
+function fingerprintBadgeClass(outcome: DubiasFingerprintSummary['outcome']) {
+  if (outcome === 'match') return 'bg-emerald-100 text-emerald-700'
+  if (outcome === 'low') return 'bg-amber-100 text-amber-700'
+  if (outcome === 'mismatch' || outcome === 'not_model') return 'bg-red-100 text-red-700'
+  return 'bg-gray-100 text-gray-600'
+}
+
+function fingerprintLabel(outcome: DubiasFingerprintSummary['outcome']) {
+  if (outcome === 'match') return t('admin.dubias.match')
+  if (outcome === 'low') return t('admin.dubias.low')
+  if (outcome === 'mismatch' || outcome === 'not_model') return t('admin.dubias.mismatch')
+  return outcome ? t(`admin.dubias.outcomes.${outcome}`) : t('admin.dubias.unchecked')
+}
+
+function fingerprintTitle(rec: DubiasFingerprintSummary) {
+  return `${rec.tested_model} -> ${rec.top_display_name || rec.top_model}`
+}
+
+const handleFingerprint = async (a: Pick<AccountListItem, 'id'> | Account) => {
+  const account = 'credentials' in a ? a as Account : await loadAccountDetails(a)
+  if (!account) return
+  fingerprintAcc.value = account
+  showFingerprint.value = true
+}
+const reloadFingerprintRecords = async () => {
+  const ids = accounts.value.map(account => account.id)
+  if (!ids.length) return
+  try {
+    const items = await adminAPI.dubias.batchGetRecords('account', ids)
+    Object.keys(fingerprintRecords).forEach(id => delete fingerprintRecords[Number(id)])
+    Object.entries(items).forEach(([id, item]) => { fingerprintRecords[Number(id)] = item })
+  } catch {
+    // Fingerprint records are an optional enhancement; account loading must remain usable.
+  }
 }
 const handleViewStats = async (a: AccountListItem) => {
   const account = await loadAccountDetails(a)

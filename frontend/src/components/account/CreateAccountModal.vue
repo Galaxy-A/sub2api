@@ -3813,6 +3813,24 @@
         </div>
       </div>
 
+      <!-- OpenAI 身份模板（仅 OpenAI OAuth） -->
+      <div
+        v-if="form.platform === 'openai' && accountCategory === 'oauth-based'"
+        class="border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div class="flex items-center justify-between gap-4">
+          <div class="min-w-0">
+            <label class="input-label mb-0">{{ t('admin.accounts.openai.identityProfile') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.openai.identityProfileDesc') }}
+            </p>
+          </div>
+          <div class="w-52 flex-shrink-0">
+            <Select v-model="openAIIdentityProfileId" data-testid="create-openai-identity-profile-select" :options="openAIIdentityProfileOptions" />
+          </div>
+        </div>
+      </div>
+
       <!-- OpenAI Compact 能力配置 -->
       <div
         v-if="form.platform === 'openai' && (accountCategory === 'oauth-based' || accountCategory === 'apikey')"
@@ -5097,6 +5115,12 @@ const codexFingerprintModeOptions = computed(() => [
   { value: 'session' as CodexFingerprintMode, label: t('admin.accounts.openai.codexFingerprintSession') },
   { value: 'full' as CodexFingerprintMode, label: t('admin.accounts.openai.codexFingerprintFull') },
 ])
+const openAIIdentityProfileId = ref<number | null>(null)
+const openAIIdentityProfiles = ref<{ id: number; name: string }[]>([])
+const openAIIdentityProfileOptions = computed(() => [
+  { value: null as number | null, label: t('admin.accounts.openai.identityProfileDefault') },
+  ...openAIIdentityProfiles.value.map(p => ({ value: p.id as number | null, label: p.name })),
+])
 type AnthropicAPIKeyAuthScheme = 'x_api_key' | 'authorization_bearer'
 const anthropicPassthroughEnabled = ref(false)
 const anthropicAPIKeyAuthScheme = ref<AnthropicAPIKeyAuthScheme>('x_api_key')
@@ -5461,6 +5485,10 @@ watch(
       adminAPI.tlsFingerprintProfiles.list()
         .then(profiles => { tlsFingerprintProfiles.value = profiles.map(p => ({ id: p.id, name: p.name })) })
         .catch(() => { tlsFingerprintProfiles.value = [] })
+      // Load OpenAI identity profiles (account-scoped only)
+      adminAPI.openAIIdentityProfiles.list()
+        .then(profiles => { openAIIdentityProfiles.value = profiles.filter(p => p.scope === 'account').map(p => ({ id: p.id, name: p.name })) })
+        .catch(() => { openAIIdentityProfiles.value = [] })
       // Modal opened - fill related models
       allowedModels.value = [...getModelsByPlatform(form.platform)]
       // Antigravity: 默认使用映射模式并填充默认映射
@@ -6081,6 +6109,7 @@ const resetForm = () => {
   codexRequestCompressionEnabled.value = false
   codexVideoReadBridgeMode.value = 'inherit'
   codexFingerprintMode.value = 'off'
+  openAIIdentityProfileId.value = null
   anthropicPassthroughEnabled.value = false
   anthropicAPIKeyAuthScheme.value = 'x_api_key'
   webSearchEmulationMode.value = 'default'
@@ -6221,6 +6250,9 @@ const buildOpenAIExtra = (base?: Record<string, unknown>): Record<string, unknow
     extra.codex_fingerprint_mode = codexFingerprintMode.value
   } else {
     delete extra.codex_fingerprint_mode
+  }
+  if (openAIIdentityProfileId.value) {
+    extra.openai_identity_profile_id = openAIIdentityProfileId.value
   }
   if (openAICompactMode.value !== 'auto') {
     extra.openai_compact_mode = openAICompactMode.value
@@ -7867,6 +7899,11 @@ const handleCookieAuth = async (sessionKey: string) => {
           if (tlsFingerprintProfileId.value) {
             extra.tls_fingerprint_profile_id = tlsFingerprintProfileId.value
           }
+        }
+
+        // Add OpenAI identity profile binding
+        if (openAIIdentityProfileId.value) {
+          extra.openai_identity_profile_id = openAIIdentityProfileId.value
         }
 
         // Add session ID masking settings

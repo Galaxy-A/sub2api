@@ -287,6 +287,26 @@ func (s *SettingService) GetAntigravityUserAgentVersion(ctx context.Context) str
 	return fallback
 }
 
+// GetOpenAICodexClientVersionOverride 返回管理员在面板覆写的 Codex 客户端版本
+// 与是否配置过。仅供 OpenAI 身份模板启动导入探测旧配置用（决定内置默认模板的
+// version_source 是 manual 还是 auto_sync），不参与运行期身份计算——
+// 导入完成后旧 setting 退出身份链。
+func (s *SettingService) GetOpenAICodexClientVersionOverride(ctx context.Context) (string, bool) {
+	if s == nil || s.settingRepo == nil {
+		return "", false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), openAICodexClientVersionDBTimeout)
+	defer cancel()
+	value, err := s.settingRepo.GetValue(dbCtx, SettingKeyOpenAICodexClientVersion)
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimSpace(value), strings.TrimSpace(value) != ""
+}
+
 // GetOpenAICodexUserAgent 返回 OpenAI Codex 上游请求使用的 User-Agent。
 // 后台设置优先；为空时回退到内置默认值。
 func (s *SettingService) GetOpenAICodexUserAgent(ctx context.Context) string {

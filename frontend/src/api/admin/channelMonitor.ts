@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from '../client'
+import type { DubiasFingerprintSummary, DubiasMonitorConfig, FingerprintFilter } from './dubias'
 
 export type Provider =
   | 'openai'
@@ -61,6 +62,8 @@ export interface MonitorQuotaSnapshot {
 }
 
 export interface ChannelMonitor {
+  fingerprint?: DubiasFingerprintSummary | null
+  fingerprint_config?: DubiasMonitorConfig | null
   id: number
   name: string
   provider: Provider
@@ -112,6 +115,7 @@ export interface ExtraModelStatus {
 }
 
 export interface ListParams {
+  fingerprint_status?: FingerprintFilter
   page?: number
   page_size?: number
   provider?: Provider
@@ -128,6 +132,7 @@ export interface ListResponse {
 }
 
 export interface CreateParams {
+  fingerprint_config?: DubiasMonitorConfig
   name: string
   provider: Provider
   api_mode?: APIMode

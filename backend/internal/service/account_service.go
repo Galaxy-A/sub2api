@@ -253,6 +253,7 @@ func (s *AccountService) Create(ctx context.Context, req CreateAccountRequest) (
 		Status:      StatusActive,
 		ExpiresAt:   req.ExpiresAt,
 	}
+	ensureCodexFingerprintSeedExtra(account)
 	if req.AutoPauseOnExpired != nil {
 		account.AutoPauseOnExpired = *req.AutoPauseOnExpired
 	} else {
@@ -366,6 +367,7 @@ func (s *AccountService) Update(ctx context.Context, id int64, req UpdateAccount
 	} else {
 		account.Extra = prepareCodexFingerprintExtraForUpdate(account, account.Extra)
 	}
+	ensureCodexFingerprintSeedExtra(account)
 
 	if req.ProxyID != nil {
 		account.ProxyID = req.ProxyID
