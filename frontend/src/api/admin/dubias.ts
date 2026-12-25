@@ -6,8 +6,8 @@ import {
 } from '@/features/dubias/upstream/dubiasShared.js'
 
 export type DubiasTarget = 'account' | 'channel_monitor'
-export type DubiasOutcome = 'match' | 'mismatch' | 'low' | 'not_model' | 'unscorable' | 'error'
-export type FingerprintFilter = 'alert' | 'enabled' | 'match' | 'mismatch' | 'low' | 'unchecked'
+export type DubiasOutcome = 'match' | 'mismatch' | 'low' | 'not_model' | 'unscorable' | 'unlisted' | 'error'
+export type FingerprintFilter = 'alert' | 'enabled' | 'match' | 'mismatch' | 'low' | 'unlisted' | 'unchecked'
 export type ConnectionMode = 'auto' | 'direct' | 'proxy' | 'worker'
 export type Route = Exclude<ConnectionMode, 'auto'>
 

@@ -16,6 +16,7 @@ const (
 	DubiasOutcomeLow           = "low"
 	DubiasOutcomeNotModel      = "not_model"
 	DubiasOutcomeUnscorable    = "unscorable"
+	DubiasOutcomeUnlisted      = "unlisted"
 	DubiasOutcomeError         = "error"
 )
 
@@ -171,7 +172,7 @@ type DubiasRecordInput struct {
 	TestedModel      string          `json:"tested_model" binding:"required,max=200"`
 	TopModel         string          `json:"top_model" binding:"max=200"`
 	TopDisplayName   string          `json:"top_display_name" binding:"max=200"`
-	Outcome          string          `json:"outcome" binding:"required,oneof=match mismatch low not_model unscorable error"`
+	Outcome          string          `json:"outcome" binding:"required,oneof=match mismatch low not_model unscorable unlisted error"`
 	Probability      *float64        `json:"probability" binding:"omitempty,gte=0,lte=1"`
 	RankingScore     *float64        `json:"ranking_score"`
 	UsedOutputs      int             `json:"used_outputs" binding:"min=0,max=3"`

@@ -279,12 +279,58 @@ func normalizeDubiasModelSlug(s string) string {
 	return strings.NewReplacer("_", "-", " ", "-").Replace(s)
 }
 
+func matchesDubiasBankEntry(reqSlug, modelID, displayName string) bool {
+	if reqSlug == "" {
+		return false
+	}
+	id := normalizeDubiasModelSlug(modelID)
+	if id != "" && (reqSlug == id || strings.HasPrefix(reqSlug, id+"-") || strings.HasPrefix(id, reqSlug+"-")) {
+		return true
+	}
+	rawDisplay := strings.ToLower(strings.TrimSpace(displayName))
+	if rawDisplay == "" {
+		return false
+	}
+	if reqSlug == strings.NewReplacer("_", "-", " ", "-").Replace(rawDisplay) {
+		return true
+	}
+	var familyPrefix string
+	for _, prefix := range []string{"gpt-", "claude-", "gemini-", "kimi-", "deepseek-", "grok-", "qwen-", "glm-"} {
+		if strings.HasPrefix(rawDisplay, prefix) {
+			familyPrefix = prefix
+			break
+		}
+	}
+	for _, seg := range strings.Split(rawDisplay, "/") {
+		p := normalizeDubiasModelSlug(seg)
+		if p == "" {
+			continue
+		}
+		if reqSlug == p || (familyPrefix != "" && !strings.HasPrefix(p, familyPrefix) && reqSlug == familyPrefix+p) {
+			return true
+		}
+	}
+	return false
+}
+
+func isDubiasModelInBank(requested string, bankModels []DubiasBankModelItem) bool {
+	req := normalizeDubiasModelSlug(requested)
+	if req == "" {
+		return false
+	}
+	for _, m := range bankModels {
+		if matchesDubiasBankEntry(req, m.ID, m.DisplayName) {
+			return true
+		}
+	}
+	return false
+}
+
 func isDubiasModelMatch(requested string, candidate lmfpd.AnalysisResult, bankModels []DubiasBankModelItem) bool {
 	req := normalizeDubiasModelSlug(requested)
 	if req == "" {
 		return false
 	}
-	id := normalizeDubiasModelSlug(candidate.Model)
 	display := candidate.DisplayName
 	if display == "" {
 		for _, m := range bankModels {
@@ -294,7 +340,7 @@ func isDubiasModelMatch(requested string, candidate lmfpd.AnalysisResult, bankMo
 			}
 		}
 	}
-	return req == normalizeDubiasModelSlug(display) || (id != "" && (req == id || strings.HasPrefix(req, id+"-") || strings.HasPrefix(id, req+"-")))
+	return matchesDubiasBankEntry(req, candidate.Model, display)
 }
 
 func (s *DubiasService) AnalyzeOutputs(ctx context.Context, model string, outputs []lmfpd.Output, strict bool) (*DubiasAnalysis, error) {
@@ -314,6 +360,8 @@ func (s *DubiasService) AnalyzeOutputs(ctx context.Context, model string, output
 		outcome = DubiasOutcomeUnscorable
 	case isDubiasModelMatch(model, a.Results[0], bank.Models):
 		outcome = DubiasOutcomeMatch
+	case strings.TrimSpace(model) != "" && !isDubiasModelInBank(model, bank.Models):
+		outcome = DubiasOutcomeUnlisted
 	case a.Results[0].Probability == nil || *a.Results[0].Probability < 0.75:
 		outcome = DubiasOutcomeLow
 	}

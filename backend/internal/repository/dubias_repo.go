@@ -109,8 +109,8 @@ func (r *dubiasRepository) UpsertCheckResult(ctx context.Context, s *service.Dub
  outcome=EXCLUDED.outcome,probability=EXCLUDED.probability,ranking_score=EXCLUDED.ranking_score,
  used_outputs=EXCLUDED.used_outputs,detector_version=EXCLUDED.detector_version,tokenizer_verdict=EXCLUDED.tokenizer_verdict,
  result_json=EXCLUDED.result_json,error_message=EXCLUDED.error_message,last_checked_at=EXCLUDED.last_checked_at,
- alert_active=CASE WHEN EXCLUDED.alert_active OR EXCLUDED.outcome='match' THEN EXCLUDED.alert_active ELSE current_state.alert_active END,
- alert_acknowledged=CASE WHEN EXCLUDED.alert_active OR EXCLUDED.outcome='match' THEN FALSE ELSE current_state.alert_acknowledged END,
+ alert_active=CASE WHEN EXCLUDED.alert_active OR EXCLUDED.outcome IN ('match','unlisted') THEN EXCLUDED.alert_active ELSE current_state.alert_active END,
+ alert_acknowledged=CASE WHEN EXCLUDED.alert_active OR EXCLUDED.outcome IN ('match','unlisted') THEN FALSE ELSE current_state.alert_acknowledged END,
  updated_at=NOW() RETURNING `+dubiasColumns, s.TargetType, s.TargetID, s.TestedModel, s.TopModel, s.TopDisplayName, s.Outcome,
 		s.Probability, s.RankingScore, s.UsedOutputs, s.DetectorVersion, dubiasNullableJSON(s.TokenizerVerdict), dubiasNullableJSON(s.ResultJSON), s.ErrorMessage, s.LastCheckedAt, string(data)))
 }

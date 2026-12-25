@@ -51,6 +51,7 @@ const fpOpts = computed(() => [
   { value: 'match', label: t('admin.dubias.match') },
   { value: 'mismatch', label: t('admin.dubias.mismatch') },
   { value: 'low', label: t('admin.dubias.low') },
+  { value: 'unlisted', label: t('admin.dubias.unlisted') },
   { value: 'unchecked', label: t('admin.dubias.unchecked') }
 ])
 </script>

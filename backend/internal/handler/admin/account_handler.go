@@ -1336,7 +1336,7 @@ func (h *AccountHandler) listAccountsWithFingerprintFilter(
 	privacyMode, sortBy, sortOrder, fingerprintStatus string,
 ) ([]service.Account, int64, error) {
 	switch fingerprintStatus {
-	case "", "alert", "enabled", "unchecked", service.DubiasOutcomeMatch, service.DubiasOutcomeMismatch, service.DubiasOutcomeLow:
+	case "", "alert", "enabled", "unchecked", service.DubiasOutcomeMatch, service.DubiasOutcomeMismatch, service.DubiasOutcomeLow, service.DubiasOutcomeUnlisted:
 	default:
 		return nil, 0, infraerrors.BadRequest("INVALID_FINGERPRINT_STATUS", "invalid fingerprint_status")
 	}

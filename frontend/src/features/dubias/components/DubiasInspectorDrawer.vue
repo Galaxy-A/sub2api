@@ -22,15 +22,51 @@
           <label class="input-label">{{ t('admin.dubias.endpoint') }}</label>
           <input v-model="baseUrl" class="input" type="url" required />
           <label class="input-label">{{ t('admin.dubias.model') }}</label>
-          <div class="flex gap-2"><input v-model="model" class="input flex-1" list="dubias-account-models" /><button type="button" class="btn btn-secondary whitespace-nowrap" @click="getModels">{{ t('admin.dubias.getModels') }}</button></div>
+          <div class="flex gap-2">
+            <Select
+              :model-value="model"
+              class="min-w-0 flex-1"
+              :options="selectModelOptions"
+              :searchable="true"
+              :creatable="true"
+              :clearable="true"
+              :placeholder="loadingModels ? t('common.loading') + '...' : t('admin.dubias.selectOrInputModel')"
+              :disabled="running || loadingModels"
+              @update:model-value="val => (model = String(val ?? ''))"
+            />
+            <button type="button" class="btn btn-secondary shrink-0 whitespace-nowrap" :disabled="running || loadingModels" @click="getModels">
+              <Icon name="refresh" size="sm" class="mr-1" :class="{ 'animate-spin': loadingModels }" />
+              {{ t('admin.dubias.getModels') }}
+            </button>
+          </div>
           <label class="input-label">{{ t('admin.dubias.apiKey') }}</label>
           <div class="flex gap-2"><input v-model="apiKey" class="input flex-1" :type="showKey ? 'text' : 'password'" /><button type="button" class="btn btn-secondary" @click="showKey = !showKey"><Icon :name="showKey ? 'eyeOff' : 'eye'" size="sm" /></button></div>
         </div>
         <div v-if="effectiveManaged" class="rounded-lg border border-gray-200 p-3 dark:border-dark-700">
           <div class="text-xs text-gray-500">{{ t('admin.dubias.model') }}</div>
-          <input v-model="model" class="input mt-1" list="dubias-account-models" :placeholder="t('admin.dubias.modelOptionalPlaceholder')" />
+          <div class="mt-1 flex gap-2">
+            <Select
+              :model-value="model"
+              class="min-w-0 flex-1"
+              :options="selectModelOptions"
+              :searchable="true"
+              :creatable="true"
+              :clearable="true"
+              :placeholder="loadingModels ? t('common.loading') + '...' : t('admin.dubias.selectOrInputModel')"
+              :disabled="running || loadingModels"
+              @update:model-value="val => (model = String(val ?? ''))"
+            />
+            <button
+              type="button"
+              class="btn btn-secondary shrink-0 whitespace-nowrap"
+              :disabled="running || loadingModels"
+              @click="loadAccountModels(true)"
+            >
+              <Icon name="refresh" size="sm" class="mr-1" :class="{ 'animate-spin': loadingModels }" />
+              {{ t('admin.dubias.getModels') }}
+            </button>
+          </div>
         </div>
-        <datalist id="dubias-account-models"><option v-for="item in modelOptions" :key="item.id" :value="item.id">{{ item.display_name || item.id }}</option></datalist>
       </fieldset>
 
       <div
@@ -44,7 +80,10 @@
               <span>{{ t('admin.dubias.lastCheckedAt', { time: new Date(savedSummary.last_checked_at).toLocaleString() }) }}</span>
               <span v-if="savedSummary.outcome" class="rounded-full px-2 py-0.5 font-medium" :class="savedOutcomeClass">
                 {{ t(`admin.dubias.outcomes.${savedSummary.outcome}`) }}
-                <template v-if="savedSummary.tested_model && savedSummary.outcome !== 'error'">
+                <template v-if="savedSummary.tested_model && savedSummary.outcome === 'unlisted'">
+                  ({{ savedSummary.tested_model }} · {{ t('admin.dubias.nearestNeighbor', { model: savedSummary.top_display_name || savedSummary.top_model || '—' }) }})
+                </template>
+                <template v-else-if="savedSummary.tested_model && savedSummary.outcome !== 'error'">
                   ({{ savedSummary.tested_model }} → {{ savedSummary.top_display_name || savedSummary.top_model || '—' }})
                 </template>
                 <template v-else-if="savedSummary.tested_model">
@@ -146,7 +185,7 @@
 
       <div v-if="analysis" class="rounded-xl border border-gray-200 p-4 dark:border-dark-700">
         <div class="flex flex-wrap items-center justify-between gap-3"><h3 class="font-semibold">{{ t('admin.dubias.result') }}</h3><span class="rounded-full px-3 py-1 text-sm font-semibold" :class="outcomeClass">{{ t(`admin.dubias.outcomes.${outcome}`) }}</span></div>
-        <div class="mt-3 grid gap-3 sm:grid-cols-3 text-sm"><div><span class="text-gray-500">{{ t('admin.dubias.prediction') }}</span><strong class="ml-2">{{ analysis.prediction_name || analysis.prediction }}</strong></div><div><span class="text-gray-500">{{ t('admin.dubias.confidence') }}</span><strong class="ml-2">{{ confidence }}</strong></div><div><span class="text-gray-500">{{ t('admin.dubias.sequence') }}</span><strong class="ml-2">{{ analysis.sequence?.autocorrelation?.toFixed(3) || '—' }}</strong></div></div>
+        <div class="mt-3 grid gap-3 sm:grid-cols-3 text-sm"><div><span class="text-gray-500">{{ outcome === 'unlisted' ? t('admin.dubias.nearestReference') : t('admin.dubias.prediction') }}</span><strong class="ml-2">{{ analysis.prediction_name || analysis.prediction }}</strong></div><div><span class="text-gray-500">{{ t('admin.dubias.confidence') }}</span><strong class="ml-2">{{ confidence }}</strong></div><div><span class="text-gray-500">{{ t('admin.dubias.sequence') }}</span><strong class="ml-2">{{ analysis.sequence?.autocorrelation?.toFixed(3) || '—' }}</strong></div></div>
         <div class="mt-4 space-y-2"><div v-for="candidate in analysis.results?.slice(0, 8)" :key="candidate.model" class="flex items-center gap-2 text-xs"><span class="w-44 truncate">{{ candidate.display_name || candidate.model }}</span><span class="h-2 flex-1 rounded bg-gray-100 dark:bg-dark-700"><span class="block h-2 rounded bg-primary-500" :style="{ width: `${Math.min(100, Math.max(0, candidate.score * 100))}%` }" /></span></div></div>
       </div>
 
@@ -201,6 +240,7 @@ const optionItems = [
   { key: 'image_mode', label: 'imageMode', hint: 'imageHint' },
 ] satisfies ReadonlyArray<{ key: keyof DubiasOptionsConfig; label: string; hint?: string }>
 const running = ref(false)
+const loadingModels = ref(false)
 const controller = ref<AbortController | null>(null)
 const bank = ref<DubiasBankInfo | null>(null)
 const challenges = ref<Array<{ id: string; expected_count: number; prompt: string }>>([])
@@ -213,7 +253,13 @@ const actualCustom = computed(() => !effectiveManaged.value)
 const telemetry = useDubiasTelemetry(actualCustom, baseUrl, connectionMode)
 const shareStats = computed({ get: () => telemetry.shareStats.value, set: (value: boolean) => { telemetry.shareStats.value = value } })
 const confidence = computed(() => analysis.value?.probability == null ? '—' : `${(analysis.value.probability * 100).toFixed(1)}%`)
-const outcomeClass = computed(() => ({ 'bg-emerald-100 text-emerald-700': outcome.value === 'match', 'bg-red-100 text-red-700': outcome.value === 'mismatch' || outcome.value === 'not_model', 'bg-amber-100 text-amber-700': outcome.value === 'low', 'bg-gray-100 text-gray-600': outcome.value === 'unscorable' }))
+const outcomeClass = computed(() => ({
+  'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300': outcome.value === 'match',
+  'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300': outcome.value === 'mismatch' || outcome.value === 'not_model',
+  'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300': outcome.value === 'low',
+  'bg-slate-100 text-slate-700 dark:bg-dark-700 dark:text-slate-300': outcome.value === 'unlisted',
+  'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300': outcome.value === 'unscorable',
+}))
 
 const scheduledEnabled = ref(false)
 const scheduledInterval = ref('43200')
@@ -229,10 +275,11 @@ const scheduledIntervalOptions = computed(() => [
 ])
 const savedOutcomeClass = computed(() => {
   const o = savedSummary.value?.outcome
-  if (o === 'match') return 'bg-emerald-100 text-emerald-700'
-  if (o === 'mismatch' || o === 'not_model' || o === 'error') return 'bg-red-100 text-red-700'
-  if (o === 'low') return 'bg-amber-100 text-amber-700'
-  return 'bg-gray-100 text-gray-600'
+  if (o === 'match') return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+  if (o === 'mismatch' || o === 'not_model' || o === 'error') return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+  if (o === 'low') return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
+  if (o === 'unlisted') return 'bg-slate-100 text-slate-700 dark:bg-dark-700 dark:text-slate-300'
+  return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
 })
 
 function resolveDefaultFormat() {
@@ -263,14 +310,77 @@ function reset() {
   outcome.value = 'unscorable'
   tokenizerReport.value = null
 }
+function normalizeDubiasSlug(value: string): string {
+  const tail = value.toLowerCase().trim().split('/').pop() || ''
+  return tail.replace(/[_\s]+/g, '-')
+}
+
+function buildBankSlugSet(): Set<string> {
+  const slugs = new Set<string>()
+  for (const item of bank.value?.models || []) {
+    const idSlug = normalizeDubiasSlug(item.id || '')
+    if (idSlug) slugs.add(idSlug)
+    const rawDisp = (item.display_name || '').toLowerCase().trim()
+    if (!rawDisp) continue
+    const familyPrefix = ['gpt-', 'claude-', 'gemini-', 'kimi-', 'deepseek-', 'grok-', 'qwen-', 'glm-'].find(p => rawDisp.startsWith(p)) || ''
+    for (const part of rawDisp.split('/')) {
+      const seg = normalizeDubiasSlug(part)
+      if (!seg) continue
+      slugs.add(seg)
+      if (familyPrefix && !seg.startsWith(familyPrefix)) slugs.add(familyPrefix + seg)
+    }
+  }
+  return slugs
+}
+
+const selectModelOptions = computed(() => {
+  const bankSlugs = buildBankSlugSet()
+  const seen = new Set<string>()
+  const list: Array<{ value: string; label: string }> = []
+  const pushOption = (id: string, displayName?: string) => {
+    const trimmed = id.trim()
+    if (!trimmed || seen.has(trimmed)) return
+    seen.add(trimmed)
+    const base = displayName && displayName !== trimmed ? `${displayName} (${trimmed})` : trimmed
+    const inBank = bankSlugs.has(normalizeDubiasSlug(trimmed))
+    list.push({
+      value: trimmed,
+      label: inBank ? `${base} · ★ ${t('admin.dubias.inBankTag')}` : base,
+    })
+  }
+  if (modelOptions.value.length > 0) {
+    for (const item of modelOptions.value) {
+      pushOption(item.id, item.display_name)
+    }
+  } else {
+    const platform = props.account?.platform?.toLowerCase() || ''
+    for (const m of bank.value?.models || []) {
+      const fam = (m.family || '').toLowerCase()
+      const slug = normalizeDubiasSlug(m.id || '')
+      if (effectiveManaged.value && platform) {
+        if (platform === 'openai' && !fam.includes('openai') && !slug.startsWith('gpt-') && !slug.startsWith('o')) continue
+        if (platform === 'anthropic' && !fam.includes('anthropic') && !slug.includes('claude')) continue
+        if (platform === 'gemini' && !fam.includes('google') && !fam.includes('gemini') && !slug.includes('gemini')) continue
+        if (platform === 'grok' && !fam.includes('xai') && !slug.includes('grok')) continue
+      }
+      pushOption(slug || m.id, m.display_name)
+    }
+  }
+  if (model.value.trim() && !seen.has(model.value.trim())) {
+    pushOption(model.value.trim())
+  }
+  return list
+})
+
 function pickDefaultAccountModel(): string {
   const available = modelOptions.value.map(item => item.id).filter(Boolean)
   if (available.length === 0) return ''
-  const bankIds = new Set((bank.value?.models || []).map(m => m.id))
+  const bankSlugs = buildBankSlugSet()
+  const isInBank = (id: string) => bankSlugs.has(normalizeDubiasSlug(id))
   if (props.account?.platform === 'openai') {
     const candidates = available.filter(id => !/astra|-pro\b|^gpt-image-|^codex-auto-/i.test(id))
     const pool = candidates.length > 0 ? candidates : available
-    const inBank = pool.find(id => bankIds.has(id))
+    const inBank = pool.find(isInBank)
     if (inBank) return inBank
     for (const preferred of ['gpt-5.4', 'gpt-5.5', 'gpt-5.4-mini', 'gpt-5.2']) {
       if (pool.includes(preferred)) return preferred
@@ -278,12 +388,12 @@ function pickDefaultAccountModel(): string {
     return pool[0] || ''
   }
   if (props.account?.platform === 'anthropic' || props.account?.platform === 'antigravity') {
-    const sonnetInBank = available.find(id => id.includes('sonnet') && bankIds.has(id))
+    const sonnetInBank = available.find(id => id.includes('sonnet') && isInBank(id))
     if (sonnetInBank) return sonnetInBank
     const sonnet = available.find(id => id.includes('sonnet'))
     if (sonnet) return sonnet
   }
-  return available.find(id => bankIds.has(id)) || available[0] || ''
+  return available.find(isInBank) || available[0] || ''
 }
 
 watch([() => props.show, () => props.account?.id], async ([show]) => {
@@ -380,7 +490,30 @@ async function loadChallenges(signal: AbortSignal) {
   const fresh = await adminAPI.dubias.challenges(signal)
   if (!signal.aborted) challenges.value = fresh
 }
-async function loadAccountModels() { if (!props.account) return; try { modelOptions.value = await adminAPI.accounts.getAvailableModels(props.account.id) as Array<{ id: string; display_name?: string }> } catch { modelOptions.value = [] } }
+async function loadAccountModels(notify = false) {
+  if (!props.account || loadingModels.value) return
+  loadingModels.value = true
+  try {
+    modelOptions.value = await adminAPI.accounts.getAvailableModels(props.account.id) as Array<{ id: string; display_name?: string }>
+    if (!model.value.trim() && modelOptions.value.length > 0) {
+      model.value = pickDefaultAccountModel()
+    }
+    if (notify) {
+      if (modelOptions.value.length > 0) {
+        appStore.showSuccess(t('admin.dubias.modelsFetched', { count: modelOptions.value.length }))
+      } else {
+        appStore.showWarning?.(t('admin.dubias.noModelsFetched'))
+      }
+    }
+  } catch (err) {
+    modelOptions.value = []
+    if (notify) {
+      appStore.showError(extractApiErrorMessage(err, t('admin.dubias.noModelsFetched')))
+    }
+  } finally {
+    loadingModels.value = false
+  }
+}
 function close() { stop(); emit('close') }
 function stop() {
   controller.value?.abort()
@@ -396,10 +529,25 @@ function clearSample(index: number) {
   samples.value[index] = { id: index, status: t('admin.dubias.empty'), pending: false, text: '', expectedCount: challenges.value[index].expected_count }
 }
 async function getModels() {
+  if (loadingModels.value) return
+  loadingModels.value = true
   try {
     const { listModels } = await import('@/api/admin/dubias')
     modelOptions.value = await listModels({ mode: connectionMode.value, workerUrl: workerUrl.value }, { baseUrl: baseUrl.value, apiKey: apiKey.value, model: model.value, format: options.format, effort: options.effort }, new AbortController().signal)
-  } catch { modelOptions.value = [] }
+    if (!model.value.trim() && modelOptions.value.length > 0) {
+      model.value = modelOptions.value[0]?.id || ''
+    }
+    if (modelOptions.value.length > 0) {
+      appStore.showSuccess(t('admin.dubias.modelsFetched', { count: modelOptions.value.length }))
+    } else {
+      appStore.showWarning?.(t('admin.dubias.noModelsFetched'))
+    }
+  } catch (err) {
+    modelOptions.value = []
+    appStore.showError(extractApiErrorMessage(err, t('admin.dubias.noModelsFetched')))
+  } finally {
+    loadingModels.value = false
+  }
 }
 async function verifyWorker() { try { const ok = await checkWorker(workerUrl.value, new AbortController().signal); window.alert(ok ? 'OK' : 'Invalid worker') } catch { window.alert('Invalid worker') } }
 function targetConfig(): DubiasRequestConfig {

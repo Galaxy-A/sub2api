@@ -143,7 +143,7 @@
                         <span class="account-tools-menu-icon bg-violet-100 text-violet-600 dark:bg-violet-900/30 dark:text-violet-300">
                           <Icon name="shield" size="sm" />
                         </span>
-                        <span class="flex-1 text-left">{{ t('admin.dubias.monitorConfig') }}</span>
+                        <span class="flex-1 text-left">{{ t('admin.dubias.batchModalTitle') }}</span>
                       </button>
 
                       <div class="my-2 border-t border-gray-100 dark:border-dark-700"></div>
@@ -175,34 +175,113 @@
         </div>
         <div
           v-if="activeFingerprintAlerts.length > 0"
-          class="mt-2 rounded-xl border border-red-200 bg-red-50 p-3.5 text-red-800 dark:border-red-500/30 dark:bg-red-900/20 dark:text-red-200"
+          class="mt-2.5 overflow-hidden rounded-xl border border-rose-200/80 border-l-4 border-l-rose-500 bg-white shadow-sm dark:border-rose-500/25 dark:border-l-rose-500 dark:bg-dark-800"
         >
-          <div class="mb-2 flex items-center justify-between gap-2">
-            <span class="flex items-center gap-1.5 text-sm font-semibold">
-              <Icon name="exclamationTriangle" size="sm" />
-              {{ t('admin.dubias.alert') }} ({{ activeFingerprintAlerts.length }})
-            </span>
-            <button type="button" class="text-xs font-medium underline" @click="filterFingerprintAlerts">
-              {{ t('admin.dubias.filterAlertAccount') }}
-            </button>
+          <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+            <div class="flex min-w-0 flex-1 items-center gap-2 text-xs sm:text-sm">
+              <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400">
+                <Icon name="exclamationTriangle" size="xs" />
+              </span>
+              <span class="shrink-0 font-semibold text-gray-900 dark:text-gray-100">
+                {{ t('admin.dubias.alert') }}
+              </span>
+              <span class="inline-flex h-4 min-w-[1.125rem] shrink-0 items-center justify-center rounded-full bg-rose-100 px-1.5 text-[11px] font-semibold text-rose-700 dark:bg-rose-500/20 dark:text-rose-300">
+                {{ activeFingerprintAlerts.length }}
+              </span>
+              <template v-if="activeFingerprintAlerts[0]">
+                <span class="hidden h-3.5 w-px shrink-0 bg-gray-200 dark:bg-dark-600 sm:inline-block" />
+                <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <PlatformIcon :platform="activeFingerprintAlerts[0].platform as AccountPlatform" size="xs" class="shrink-0" />
+                  <span class="max-w-[180px] truncate font-medium text-gray-800 dark:text-gray-200">
+                    {{ activeFingerprintAlerts[0].account_name }}
+                  </span>
+                  <span class="shrink-0 font-mono text-xs text-gray-400 dark:text-gray-500">
+                    #{{ activeFingerprintAlerts[0].account_id }}
+                  </span>
+                  <span class="inline-flex shrink-0 items-center gap-1 rounded-md bg-rose-50/90 px-1.5 py-0.5 font-mono text-[11px] text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
+                    <span>{{ activeFingerprintAlerts[0].tested_model }}</span>
+                    <span class="opacity-60">→</span>
+                    <span class="font-semibold">{{ activeFingerprintAlerts[0].top_display_name || activeFingerprintAlerts[0].top_model || '-' }}</span>
+                  </span>
+                  <span
+                    v-if="activeFingerprintAlerts.length > 1 && !fingerprintAlertsExpanded"
+                    class="shrink-0 text-xs text-gray-400 dark:text-gray-500"
+                  >
+                    {{ t('admin.dubias.moreAlerts', { count: activeFingerprintAlerts.length - 1 }) }}
+                  </span>
+                </div>
+              </template>
+            </div>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <template v-if="activeFingerprintAlerts.length === 1 && activeFingerprintAlerts[0]">
+                <button
+                  type="button"
+                  class="inline-flex items-center rounded-lg border border-rose-200 bg-rose-50/80 px-2.5 py-1 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20"
+                  @click="handleFingerprint({ id: activeFingerprintAlerts[0].account_id })"
+                >
+                  {{ t('admin.dubias.review') }}
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex items-center rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-50 hover:text-gray-900 dark:border-dark-600 dark:bg-dark-700 dark:text-gray-300 dark:hover:bg-dark-600"
+                  @click="ignoreFingerprintAlert(activeFingerprintAlerts[0].account_id)"
+                >
+                  {{ t('admin.dubias.ignore') }}
+                </button>
+              </template>
+              <button
+                type="button"
+                class="inline-flex items-center rounded-lg px-2 py-1 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-dark-700 dark:hover:text-gray-200"
+                @click="filterFingerprintAlerts"
+              >
+                {{ t('admin.dubias.filterAlertAccount') }}
+              </button>
+              <button
+                v-if="activeFingerprintAlerts.length > 1"
+                type="button"
+                class="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 dark:border-dark-600 dark:bg-dark-700 dark:text-gray-200 dark:hover:bg-dark-600"
+                @click="fingerprintAlertsExpanded = !fingerprintAlertsExpanded"
+              >
+                <span>{{ fingerprintAlertsExpanded ? t('admin.dubias.collapseAlerts') : t('admin.dubias.expandAlerts', { count: activeFingerprintAlerts.length }) }}</span>
+                <Icon :name="fingerprintAlertsExpanded ? 'chevronUp' : 'chevronDown'" size="xs" />
+              </button>
+            </div>
           </div>
-          <div class="space-y-1.5">
+          <div
+            v-if="activeFingerprintAlerts.length > 1 && fingerprintAlertsExpanded"
+            class="max-h-48 divide-y divide-gray-100 overflow-y-auto border-t border-gray-100 bg-gray-50/60 px-3.5 py-1 dark:divide-dark-700 dark:border-dark-700 dark:bg-dark-900/30"
+          >
             <div
               v-for="alert in activeFingerprintAlerts"
               :key="alert.account_id"
-              class="flex flex-wrap items-center gap-3 text-sm"
+              class="flex flex-wrap items-center justify-between gap-2 py-1.5 text-xs"
             >
-              <span class="flex-1">
-                <strong>{{ alert.account_name }}</strong>
-                <span class="ml-1 font-mono text-xs opacity-75">#{{ alert.account_id }} · {{ alert.platform }}</span>
-                ：{{ alert.tested_model }} → {{ alert.top_display_name || alert.top_model }}
-              </span>
-              <button type="button" class="text-xs underline" @click="handleFingerprint({ id: alert.account_id })">
-                {{ t('admin.dubias.review') }}
-              </button>
-              <button type="button" class="text-xs underline" @click="ignoreFingerprintAlert(alert.account_id)">
-                {{ t('admin.dubias.ignore') }}
-              </button>
+              <div class="flex min-w-0 items-center gap-1.5">
+                <PlatformIcon :platform="alert.platform as AccountPlatform" size="xs" class="shrink-0" />
+                <span class="truncate font-medium text-gray-800 dark:text-gray-200">{{ alert.account_name }}</span>
+                <span class="shrink-0 font-mono text-gray-400 dark:text-gray-500">#{{ alert.account_id }}</span>
+                <span class="inline-flex shrink-0 items-center gap-1 rounded bg-rose-50 px-1.5 py-0.5 font-mono text-[11px] text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
+                  <span>{{ alert.tested_model }}</span>
+                  <span class="opacity-60">→</span>
+                  <span class="font-semibold">{{ alert.top_display_name || alert.top_model || '-' }}</span>
+                </span>
+              </div>
+              <div class="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  class="inline-flex items-center rounded-md border border-rose-200 bg-white px-2 py-0.5 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-50 dark:border-rose-500/30 dark:bg-dark-800 dark:text-rose-300 dark:hover:bg-rose-500/15"
+                  @click="handleFingerprint({ id: alert.account_id })"
+                >
+                  {{ t('admin.dubias.review') }}
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex items-center rounded-md border border-gray-200 bg-white px-2 py-0.5 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300 dark:hover:bg-dark-700"
+                  @click="ignoreFingerprintAlert(alert.account_id)"
+                >
+                  {{ t('admin.dubias.ignore') }}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -290,16 +369,6 @@
                 </HelpTooltip>
                 <span v-else class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
                 <button
-                  v-if="fingerprintRecords[row.id] && (fingerprintRecords[row.id].outcome || fingerprintRecords[row.id].enabled)"
-                  type="button"
-                  class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                  :class="fingerprintBadgeClass(fingerprintRecords[row.id])"
-                  :title="fingerprintTitle(fingerprintRecords[row.id])"
-                  @click.stop="handleFingerprint(row)"
-                >
-                  {{ fingerprintLabel(fingerprintRecords[row.id]) }}
-                </button>
-                <button
                   v-if="row.type === 'apikey' || (row.platform === 'antigravity' && row.type === 'upstream')"
                   type="button"
                   class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-blue-600 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-400 dark:hover:bg-blue-900/30"
@@ -350,6 +419,19 @@
                 <span :class="['h-1.5 w-1.5 rounded-full', getOpenAICompactMeta(row)?.dotClass]" />
                 <span>{{ getOpenAICompactMeta(row)?.label }}</span>
               </div>
+              <button
+                v-if="getFingerprintRowMeta(row.id)"
+                type="button"
+                :class="[
+                  'inline-flex w-fit items-center gap-1.5 pl-0.5 text-[11px] font-medium leading-4 transition-opacity hover:opacity-80',
+                  getFingerprintRowMeta(row.id)?.className
+                ]"
+                :title="fingerprintTitle(fingerprintRecords[row.id])"
+                @click.stop="handleFingerprint(row)"
+              >
+                <span :class="['h-1.5 w-1.5 shrink-0 rounded-full', getFingerprintRowMeta(row.id)?.dotClass]" />
+                <span>{{ getFingerprintRowMeta(row.id)?.label }}</span>
+              </button>
             </div>
           </template>
           <template #cell-capacity="{ row }">
@@ -532,9 +614,11 @@
     <BulkDubiasConfigModal
       :show="showBulkDubiasModal"
       :account-ids="selIds"
+      :accounts="accounts"
       @close="showBulkDubiasModal = false"
       @updated="handleDubiasUpdated"
       @open-custom="openCustomDubiasDrawer"
+      @inspect-account="(id: number) => { showBulkDubiasModal = false; handleFingerprint({ id }) }"
     />
     <AccountStatsModal :show="showStats" :account="statsAcc" @close="closeStatsModal" />
     <ScheduledTestsPanel :show="showSchedulePanel" :account-id="scheduleAcc?.id ?? null" :model-options="scheduleModelOptions" @close="closeSchedulePanel" />
@@ -609,6 +693,7 @@ import AccountCapacityCell from '@/components/account/AccountCapacityCell.vue'
 import UpstreamBillingRateCell from '@/components/account/UpstreamBillingRateCell.vue'
 import AccountPriorityCell from '@/components/account/AccountPriorityCell.vue'
 import PlatformTypeBadge from '@/components/common/PlatformTypeBadge.vue'
+import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ErrorPassthroughRulesModal from '@/components/admin/ErrorPassthroughRulesModal.vue'
 import TLSFingerprintProfilesModal from '@/components/admin/TLSFingerprintProfilesModal.vue'
@@ -695,6 +780,7 @@ const showBulkDubiasModal = ref(false)
 const fingerprintAcc = ref<Account | null>(null)
 const fingerprintRecords = reactive<Record<number, DubiasFingerprintSummary>>({})
 const activeFingerprintAlerts = ref<DubiasAccountAlertItem[]>([])
+const fingerprintAlertsExpanded = ref(false)
 const showStats = ref(false)
 const showErrorPassthrough = ref(false)
 const showTLSFingerprintProfiles = ref(false)
@@ -2555,30 +2641,66 @@ const handleTest = async (a: AccountListItem) => {
   testingAcc.value = account
   showTest.value = true
 }
-function fingerprintBadgeClass(rec: DubiasFingerprintSummary) {
-  const outcome = rec.outcome
-  if (outcome === 'match') return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-  if (outcome === 'low') return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
-  if (outcome === 'mismatch' || outcome === 'not_model' || outcome === 'error') return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-  if (!outcome && rec.enabled) return 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300'
-  return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
+function getFingerprintRowMeta(accountId: number): { label: string; className: string; dotClass: string } | null {
+  const rec = fingerprintRecords[accountId]
+  if (!rec || (!rec.outcome && !rec.enabled)) return null
+  switch (rec.outcome) {
+    case 'match':
+      return {
+        label: t('admin.dubias.rowLabels.match'),
+        className: 'text-emerald-600 dark:text-emerald-300',
+        dotClass: 'bg-emerald-500 shadow-[0_0_0_2px_rgba(16,185,129,0.14)]',
+      }
+    case 'mismatch':
+    case 'not_model':
+      return {
+        label: t('admin.dubias.rowLabels.mismatch'),
+        className: 'text-rose-600 dark:text-rose-300',
+        dotClass: 'bg-rose-500 shadow-[0_0_0_2px_rgba(244,63,94,0.14)]',
+      }
+    case 'low':
+      return {
+        label: t('admin.dubias.rowLabels.low'),
+        className: 'text-amber-600 dark:text-amber-300',
+        dotClass: 'bg-amber-500 shadow-[0_0_0_2px_rgba(245,158,11,0.14)]',
+      }
+    case 'unlisted':
+      return {
+        label: t('admin.dubias.rowLabels.unlisted'),
+        className: 'text-slate-500 dark:text-slate-400',
+        dotClass: 'bg-slate-400 dark:bg-slate-500',
+      }
+    case 'unscorable':
+      return {
+        label: t('admin.dubias.rowLabels.unscorable'),
+        className: 'text-slate-500 dark:text-slate-400',
+        dotClass: 'bg-slate-300 dark:bg-slate-500',
+      }
+    case 'error':
+      return {
+        label: t('admin.dubias.rowLabels.error'),
+        className: 'text-rose-500 dark:text-rose-400',
+        dotClass: 'bg-rose-400',
+      }
+    default:
+      return {
+        label: t('admin.dubias.rowLabels.scheduled'),
+        className: 'text-sky-600 dark:text-sky-400',
+        dotClass: 'bg-sky-500 shadow-[0_0_0_2px_rgba(14,165,233,0.14)]',
+      }
+  }
 }
 
-function fingerprintLabel(rec: DubiasFingerprintSummary) {
-  const outcome = rec.outcome
-  if (outcome === 'match') return t('admin.dubias.match')
-  if (outcome === 'low') return t('admin.dubias.low')
-  if (outcome === 'mismatch' || outcome === 'not_model') return t('admin.dubias.mismatch')
-  if (!outcome && rec.enabled) return t('admin.dubias.scheduledEnabled')
-  return outcome ? t(`admin.dubias.outcomes.${outcome}`) : t('admin.dubias.unchecked')
-}
-
-function fingerprintTitle(rec: DubiasFingerprintSummary) {
+function fingerprintTitle(rec: DubiasFingerprintSummary | undefined) {
+  if (!rec) return ''
+  const topLabel = rec.top_display_name || rec.top_model || '-'
   const base = rec.outcome === 'error' && rec.error_message
     ? (rec.tested_model ? `${rec.tested_model}: ${rec.error_message}` : rec.error_message)
-    : rec.tested_model
-      ? `${rec.tested_model} -> ${rec.top_display_name || rec.top_model || '-'}`
-      : (rec.options?.model || t('admin.dubias.unchecked'))
+    : rec.outcome === 'unlisted' && rec.tested_model
+      ? `${rec.tested_model} · ${t('admin.dubias.nearestNeighbor', { model: topLabel })}`
+      : rec.tested_model
+        ? `${rec.tested_model} → ${topLabel}`
+        : (rec.options?.model || t('admin.dubias.unchecked'))
   return rec.enabled ? `${base} · ${t('admin.dubias.scheduledEnabled')}` : base
 }
 
