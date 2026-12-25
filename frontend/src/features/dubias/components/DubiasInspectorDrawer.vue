@@ -167,7 +167,7 @@ import { adminAPI } from '@/api/admin'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import type { Account } from '@/types'
-import { createTransport, defaultOptions, resolveRoute, checkWorker, type Connection, type DubiasAnalysis, type DubiasOutcome, type ConnectionMode, type DubiasOptionsConfig, type DubiasFingerprintSummary, type SaveDubiasRecordPayload } from '@/api/admin/dubias'
+import { createTransport, defaultOptions, resolveRoute, checkWorker, type Connection, type DubiasAnalysis, type DubiasBankInfo, type DubiasOutcome, type ConnectionMode, type DubiasOptionsConfig, type DubiasFingerprintSummary, type SaveDubiasRecordPayload } from '@/api/admin/dubias'
 import { useDubiasTelemetry } from '../dubiasTelemetry'
 import { completionBody, parseNumbers, readCompletion, requestEndpoint, throughputMeter, tokenizerReport as makeTokenizerReport, probeTokenizer, type DubiasRequestConfig } from '../upstream/dubiasShared.js'
 
@@ -202,7 +202,7 @@ const optionItems = [
 ] satisfies ReadonlyArray<{ key: keyof DubiasOptionsConfig; label: string; hint?: string }>
 const running = ref(false)
 const controller = ref<AbortController | null>(null)
-const bank = ref<{ built_at: string; model_count: number } | null>(null)
+const bank = ref<DubiasBankInfo | null>(null)
 const challenges = ref<Array<{ id: string; expected_count: number; prompt: string }>>([])
 const modelOptions = ref<Array<{ id: string; display_name?: string }>>([])
 const samples = ref<Sample[]>([])
@@ -266,19 +266,24 @@ function reset() {
 function pickDefaultAccountModel(): string {
   const available = modelOptions.value.map(item => item.id).filter(Boolean)
   if (available.length === 0) return ''
-  const availableSet = new Set(available)
+  const bankIds = new Set((bank.value?.models || []).map(m => m.id))
   if (props.account?.platform === 'openai') {
+    const candidates = available.filter(id => !/astra|-pro\b|^gpt-image-|^codex-auto-/i.test(id))
+    const pool = candidates.length > 0 ? candidates : available
+    const inBank = pool.find(id => bankIds.has(id))
+    if (inBank) return inBank
     for (const preferred of ['gpt-5.4', 'gpt-5.5', 'gpt-5.4-mini', 'gpt-5.2']) {
-      if (availableSet.has(preferred)) return preferred
+      if (pool.includes(preferred)) return preferred
     }
-    const nonProOrImage = available.find(id => !/astra|-pro\b|^gpt-image-/i.test(id))
-    if (nonProOrImage) return nonProOrImage
+    return pool[0] || ''
   }
   if (props.account?.platform === 'anthropic' || props.account?.platform === 'antigravity') {
+    const sonnetInBank = available.find(id => id.includes('sonnet') && bankIds.has(id))
+    if (sonnetInBank) return sonnetInBank
     const sonnet = available.find(id => id.includes('sonnet'))
     if (sonnet) return sonnet
   }
-  return available[0] || ''
+  return available.find(id => bankIds.has(id)) || available[0] || ''
 }
 
 watch([() => props.show, () => props.account?.id], async ([show]) => {

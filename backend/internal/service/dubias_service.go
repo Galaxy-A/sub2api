@@ -701,7 +701,55 @@ func (s *DubiasService) sendDubias(ctx context.Context, t *dubiasTarget, req Dub
 	if err != nil {
 		return nil, "", infraerrors.New(http.StatusBadGateway, "DUBIAS_UPSTREAM", "Dubias upstream request failed")
 	}
+	normalizeDubiasResponseContentType(resp, stream)
 	return resp, ComputeDubiasAPIHostHash(target), nil
+}
+
+type dubiasReplayBody struct {
+	io.Reader
+	io.Closer
+}
+
+func normalizeDubiasResponseContentType(resp *http.Response, expectStream bool) {
+	if resp == nil || resp.Body == nil || resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return
+	}
+	ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
+	if strings.Contains(ct, "text/event-stream") || (!expectStream && strings.Contains(ct, "application/json")) {
+		return
+	}
+	origBody := resp.Body
+	br := bufio.NewReaderSize(origBody, 4096)
+	resp.Body = &dubiasReplayBody{Reader: br, Closer: origBody}
+	_, _ = br.Peek(1)
+	if n := br.Buffered(); n > 0 && n < 16 {
+		if first, _ := br.Peek(n); bytes.IndexByte(first, '\n') < 0 {
+			_, _ = br.Peek(16)
+		}
+	}
+	k := min(br.Buffered(), 128)
+	if k == 0 {
+		return
+	}
+	sniff, _ := br.Peek(k)
+	trimmed := bytes.TrimLeft(sniff, " \t\r\n\xef\xbb\xbf")
+	switch {
+	case bytes.HasPrefix(trimmed, []byte("event:")),
+		bytes.HasPrefix(trimmed, []byte("data:")),
+		bytes.HasPrefix(trimmed, []byte("id:")),
+		bytes.HasPrefix(trimmed, []byte("retry:")),
+		(expectStream && bytes.HasPrefix(trimmed, []byte(":"))):
+		if resp.Header == nil {
+			resp.Header = make(http.Header)
+		}
+		resp.Header.Set("Content-Type", "text/event-stream; charset=utf-8")
+	case !strings.Contains(ct, "application/json") &&
+		(bytes.HasPrefix(trimmed, []byte("{")) || bytes.HasPrefix(trimmed, []byte("["))):
+		if resp.Header == nil {
+			resp.Header = make(http.Header)
+		}
+		resp.Header.Set("Content-Type", "application/json; charset=utf-8")
+	}
 }
 
 func (s *DubiasService) GetRecord(ctx context.Context, kind string, id int64) (*DubiasFingerprintState, error) {
@@ -1059,7 +1107,7 @@ func readDubiasReply(resp *http.Response, format string, expected int, relaxed b
 			return "", err
 		}
 		if reader.N == 0 || !json.Valid(raw) {
-			return "", errors.New("invalid Dubias reply")
+			return "", infraerrors.New(http.StatusBadGateway, "DUBIAS_INVALID_REPLY", "invalid Dubias reply")
 		}
 		return dubiasReplyText(gjson.ParseBytes(raw), format, false), nil
 	}
@@ -1079,10 +1127,10 @@ func readDubiasReply(resp *http.Response, format string, expected int, relaxed b
 			continue
 		}
 		if !gjson.Valid(payload) {
-			return "", errors.New("invalid Dubias stream event")
+			return "", infraerrors.New(http.StatusBadGateway, "DUBIAS_INVALID_STREAM", "invalid Dubias stream event")
 		}
 		data := gjson.Parse(payload)
-		if data.Get("error").Exists() || data.Get("type").String() == "response.failed" {
+		if hasDubiasStreamError(data) {
 			detail := strings.TrimSpace(data.Get("error.message").String())
 			if detail == "" {
 				detail = strings.TrimSpace(data.Get("response.error.message").String())
@@ -1108,9 +1156,18 @@ func readDubiasReply(resp *http.Response, format string, expected int, relaxed b
 		return "", err
 	}
 	if reader.N == 0 {
-		return "", errors.New("Dubias stream too large")
+		return "", infraerrors.New(http.StatusBadGateway, "DUBIAS_STREAM_TOO_LARGE", "Dubias stream too large")
 	}
 	return text.String(), nil
+}
+
+func hasDubiasStreamError(data gjson.Result) bool {
+	switch data.Get("type").String() {
+	case "error", "response.failed":
+		return true
+	}
+	errVal := data.Get("error")
+	return errVal.Exists() && errVal.Type != gjson.Null && errVal.Type != gjson.False && strings.TrimSpace(errVal.Raw) != `""`
 }
 
 var dubiasAPIs = map[string]lmfpd.API{"openai": lmfpd.APIChatCompletions, "responses": lmfpd.APIResponses, "anthropic": lmfpd.APIMessages, "gemini": lmfpd.APIGemini}
@@ -1272,7 +1329,7 @@ func (s *DubiasService) checkAccount(ctx context.Context, accountID int64, model
 		if err := errors.Join(failures...); err != nil {
 			return nil, "", err
 		}
-		return nil, "", errors.New("empty Dubias reply")
+		return nil, "", infraerrors.New(http.StatusBadGateway, "DUBIAS_EMPTY_REPLY", "empty Dubias reply")
 	}
 	analysis, err := s.AnalyzeOutputs(ctx, modelName, outputs, !opts.Relaxed)
 	return analysis, hash, err
@@ -1320,10 +1377,13 @@ func (s *DubiasService) runAccount(ctx context.Context, accountID int64, overrid
 		state.Outcome = DubiasOutcomeError
 		state.ErrorMessage = "fingerprint check failed"
 		var appErr *infraerrors.ApplicationError
-		if errors.As(checkErr, &appErr) {
+		switch {
+		case errors.As(checkErr, &appErr):
 			state.ErrorMessage = appErr.Message
+		case errors.Is(checkErr, context.DeadlineExceeded):
+			state.ErrorMessage = "fingerprint check timed out"
 		}
-		slog.Debug("Dubias account check failed", "account_id", accountID, "error", checkErr)
+		slog.Warn("Dubias account check failed", "account_id", accountID, "model", testedModel, "error", checkErr)
 	} else {
 		state.Outcome, state.DetectorVersion = result.Outcome, result.DetectorVersion
 		if err := state.setAnalysis(result.Analysis); err != nil {
