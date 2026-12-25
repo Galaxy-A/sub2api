@@ -2574,9 +2574,11 @@ function fingerprintLabel(rec: DubiasFingerprintSummary) {
 }
 
 function fingerprintTitle(rec: DubiasFingerprintSummary) {
-  const base = rec.tested_model
-    ? `${rec.tested_model} -> ${rec.top_display_name || rec.top_model || '-'}`
-    : (rec.options?.model || t('admin.dubias.unchecked'))
+  const base = rec.outcome === 'error' && rec.error_message
+    ? (rec.tested_model ? `${rec.tested_model}: ${rec.error_message}` : rec.error_message)
+    : rec.tested_model
+      ? `${rec.tested_model} -> ${rec.top_display_name || rec.top_model || '-'}`
+      : (rec.options?.model || t('admin.dubias.unchecked'))
   return rec.enabled ? `${base} · ${t('admin.dubias.scheduledEnabled')}` : base
 }
 

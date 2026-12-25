@@ -7901,11 +7901,6 @@ const handleCookieAuth = async (sessionKey: string) => {
           }
         }
 
-        // Add OpenAI identity profile binding
-        if (openAIIdentityProfileId.value) {
-          extra.openai_identity_profile_id = openAIIdentityProfileId.value
-        }
-
         // Add session ID masking settings
         if (sessionIdMaskingEnabled.value) {
           extra.session_id_masking_enabled = true

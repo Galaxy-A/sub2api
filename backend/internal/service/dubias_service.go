@@ -444,10 +444,8 @@ func (s *DubiasService) accountTarget(ctx context.Context, id int64) (*dubiasTar
 			if customUA := strings.TrimSpace(a.GetOpenAIUserAgent()); customUA != "" {
 				t.headers.Set("User-Agent", customUA)
 			}
+			setOpenAIChatGPTAccountHeaders(t.headers, a)
 			enforceCodexIdentityHeadersWithAccount(t.headers, a)
-			if accountID := a.GetChatGPTAccountID(); accountID != "" {
-				t.headers.Set("ChatGPT-Account-ID", accountID)
-			}
 		case PlatformGemini:
 			t.base = "https://generativelanguage.googleapis.com"
 			token = s.geminiTokenProvider.GetAccessToken
@@ -551,12 +549,28 @@ func (t *dubiasTarget) endpoint(req DubiasProxyRequest) (string, bool, error) {
 				return "", false, infraerrors.BadRequest("DUBIAS_FORMAT", "OpenAI OAuth accounts require responses format")
 			}
 			if req.Body != nil {
-				if req.Body["instructions"] == nil {
-					req.Body["instructions"] = ""
+				if rawInput, hasInput := req.Body["input"]; hasInput && rawInput != nil {
+					_, isAnySlice := rawInput.([]any)
+					_, isStr := rawInput.(string)
+					if !isAnySlice && !isStr {
+						if encoded, marshalErr := json.Marshal(req.Body); marshalErr == nil {
+							_ = json.Unmarshal(encoded, &req.Body)
+						}
+					}
 				}
-				req.Body["store"] = false
+				if modelStr, ok := req.Body["model"].(string); ok && strings.TrimSpace(modelStr) != "" {
+					req.Body["model"] = normalizeOpenAIModelForUpstream(t.account, modelStr)
+				}
+				codexRes := applyCodexOAuthTransformWithOptions(req.Body, codexOAuthTransformOptions{
+					SkipDefaultInstructions: true,
+					PreserveToolCallIDs:     true,
+				})
+				if codexRes.Error != nil {
+					return "", false, infraerrors.BadRequest("DUBIAS_CODEX_TRANSFORM", codexRes.Error.Error())
+				}
+				ensureCodexOAuthInstructionsField(req.Body)
 			}
-			return base + "/responses", stream, nil
+			return base + "/responses", true, nil
 		}
 	}
 	if req.Format == "gemini" {
@@ -643,6 +657,9 @@ func (s *DubiasService) sendDubias(ctx context.Context, t *dubiasTarget, req Dub
 	r, err := http.NewRequestWithContext(ctx, req.Method, target, body)
 	if err != nil {
 		return nil, "", ErrChannelMonitorInvalidEndpoint
+	}
+	if t.account != nil && t.account.IsOAuth() && t.account.Platform == PlatformOpenAI && r.URL != nil && strings.EqualFold(r.URL.Hostname(), "chatgpt.com") {
+		r.Host = "chatgpt.com"
 	}
 	h := r.Header
 	h.Set("Content-Type", "application/json")
@@ -1010,9 +1027,29 @@ func dubiasReplyText(data gjson.Result, format string, hasText bool) string {
 	return b.String()
 }
 
+func formatDubiasUpstreamErrorMessage(prefix, detail string) string {
+	detail = strings.Join(strings.Fields(strings.TrimSpace(detail)), " ")
+	if len(detail) > 240 {
+		detail = detail[:240] + "..."
+	}
+	if detail == "" {
+		return prefix
+	}
+	return prefix + ": " + detail
+}
+
 func readDubiasReply(resp *http.Response, format string, expected int, relaxed bool, cancel context.CancelFunc) (string, error) {
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return "", fmt.Errorf("upstream HTTP %d", resp.StatusCode)
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+		detail := strings.TrimSpace(gjson.GetBytes(raw, "error.message").String())
+		if detail == "" {
+			detail = strings.TrimSpace(gjson.GetBytes(raw, "message").String())
+		}
+		if detail == "" {
+			detail = strings.TrimSpace(gjson.GetBytes(raw, "detail").String())
+		}
+		msg := formatDubiasUpstreamErrorMessage(fmt.Sprintf("HTTP %d", resp.StatusCode), detail)
+		return "", infraerrors.New(http.StatusBadGateway, "DUBIAS_UPSTREAM_HTTP", msg)
 	}
 	const maxReply = 4 << 20
 	reader := &io.LimitedReader{R: resp.Body, N: maxReply + 1}
@@ -1046,7 +1083,12 @@ func readDubiasReply(resp *http.Response, format string, expected int, relaxed b
 		}
 		data := gjson.Parse(payload)
 		if data.Get("error").Exists() || data.Get("type").String() == "response.failed" {
-			return "", errors.New("upstream stream failed")
+			detail := strings.TrimSpace(data.Get("error.message").String())
+			if detail == "" {
+				detail = strings.TrimSpace(data.Get("response.error.message").String())
+			}
+			msg := formatDubiasUpstreamErrorMessage("upstream stream failed", detail)
+			return "", infraerrors.New(http.StatusBadGateway, "DUBIAS_UPSTREAM_STREAM", msg)
 		}
 		delta := dubiasReplyText(data, format, text.Len() > 0)
 		if delta != "" {
@@ -1121,8 +1163,10 @@ func resolveDubiasAccountModel(account *Account, state *DubiasFingerprintState, 
 		if m := strings.TrimSpace(state.Options.Model); m != "" {
 			return m
 		}
-		if m := strings.TrimSpace(state.TestedModel); m != "" {
-			return m
+		if state.Outcome != DubiasOutcomeError {
+			if m := strings.TrimSpace(state.TestedModel); m != "" {
+				return m
+			}
 		}
 	}
 	if account == nil {

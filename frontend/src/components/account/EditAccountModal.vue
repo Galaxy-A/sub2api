@@ -5113,6 +5113,9 @@ const syncFormFromAccount = (newAccount: Account | null) => {
       defaultMode: OPENAI_WS_MODE_OFF
     })
     if (newAccount.type === 'oauth' || newAccount.type === 'setup-token') {
+      const rawProfileId = newAccount.openai_identity_profile_id ?? extra?.openai_identity_profile_id
+      const parsedProfileId = typeof rawProfileId === 'number' ? rawProfileId : Number(rawProfileId)
+      openAIIdentityProfileId.value = Number.isInteger(parsedProfileId) && parsedProfileId > 0 ? parsedProfileId : null
       codexCLIOnlyEnabled.value = extra?.codex_cli_only === true
       codexCLIOnlyAppServerEnabled.value =
         extra?.codex_cli_only_allow_app_server === true
@@ -5868,7 +5871,6 @@ function loadQuotaControlSettings(account: Account) {
     tlsFingerprintEnabled.value = true
   }
   tlsFingerprintProfileId.value = account.tls_fingerprint_profile_id ?? null
-  openAIIdentityProfileId.value = account.openai_identity_profile_id ?? null
 
   // Load session ID masking setting
   if (account.session_id_masking_enabled === true) {
@@ -6623,13 +6625,6 @@ const handleSubmit = async () => {
         delete newExtra.tls_fingerprint_profile_id
       }
 
-      // OpenAI identity profile binding
-      if (openAIIdentityProfileId.value) {
-        newExtra.openai_identity_profile_id = openAIIdentityProfileId.value
-      } else {
-        delete newExtra.openai_identity_profile_id
-      }
-
       // Session ID masking setting
       if (sessionIdMaskingEnabled.value) {
         newExtra.session_id_masking_enabled = true
@@ -6837,6 +6832,11 @@ const handleSubmit = async () => {
       }
 
       if (props.account.type === 'oauth' || props.account.type === 'setup-token') {
+        if (openAIIdentityProfileId.value) {
+          newExtra.openai_identity_profile_id = openAIIdentityProfileId.value
+        } else {
+          delete newExtra.openai_identity_profile_id
+        }
         if (codexCLIOnlyEnabled.value) {
           newExtra.codex_cli_only = true
         } else if (hadCodexCLIOnlyEnabled) {

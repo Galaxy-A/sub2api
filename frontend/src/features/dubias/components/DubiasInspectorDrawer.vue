@@ -44,10 +44,19 @@
               <span>{{ t('admin.dubias.lastCheckedAt', { time: new Date(savedSummary.last_checked_at).toLocaleString() }) }}</span>
               <span v-if="savedSummary.outcome" class="rounded-full px-2 py-0.5 font-medium" :class="savedOutcomeClass">
                 {{ t(`admin.dubias.outcomes.${savedSummary.outcome}`) }}
-                <template v-if="savedSummary.tested_model">
+                <template v-if="savedSummary.tested_model && savedSummary.outcome !== 'error'">
                   ({{ savedSummary.tested_model }} → {{ savedSummary.top_display_name || savedSummary.top_model || '—' }})
                 </template>
+                <template v-else-if="savedSummary.tested_model">
+                  ({{ savedSummary.tested_model }})
+                </template>
               </span>
+            </div>
+            <div
+              v-if="savedSummary?.outcome === 'error' && savedSummary?.error_message"
+              class="mt-1 text-xs text-red-600 dark:text-red-400"
+            >
+              {{ savedSummary.error_message }}
             </div>
           </div>
           <label class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200">
@@ -254,12 +263,30 @@ function reset() {
   outcome.value = 'unscorable'
   tokenizerReport.value = null
 }
+function pickDefaultAccountModel(): string {
+  const available = modelOptions.value.map(item => item.id).filter(Boolean)
+  if (available.length === 0) return ''
+  const availableSet = new Set(available)
+  if (props.account?.platform === 'openai') {
+    for (const preferred of ['gpt-5.4', 'gpt-5.5', 'gpt-5.4-mini', 'gpt-5.2']) {
+      if (availableSet.has(preferred)) return preferred
+    }
+    const nonProOrImage = available.find(id => !/astra|-pro\b|^gpt-image-/i.test(id))
+    if (nonProOrImage) return nonProOrImage
+  }
+  if (props.account?.platform === 'anthropic' || props.account?.platform === 'antigravity') {
+    const sonnet = available.find(id => id.includes('sonnet'))
+    if (sonnet) return sonnet
+  }
+  return available[0] || ''
+}
+
 watch([() => props.show, () => props.account?.id], async ([show]) => {
   if (show) {
     reset()
     await Promise.all([loadBank(), loadExistingAccountRecord(), loadAccountModels()])
     if (!model.value && modelOptions.value.length > 0) {
-      model.value = modelOptions.value[0]?.id || ''
+      model.value = pickDefaultAccountModel()
     }
   } else {
     stop()
@@ -292,7 +319,7 @@ async function loadExistingAccountRecord() {
         options.format = rec.options.format
       }
     }
-    if (!model.value && rec.tested_model) {
+    if (!model.value && rec.tested_model && rec.outcome !== 'error') {
       model.value = rec.tested_model
     }
   } catch {
@@ -332,7 +359,11 @@ async function runAccountBackground() {
     if (saved?.tested_model && !model.value.trim()) {
       model.value = saved.tested_model
     }
-    appStore.showSuccess(t('admin.dubias.backgroundCheckDone'))
+    if (saved?.outcome === 'error') {
+      appStore.showError(saved.error_message || t('admin.dubias.error'))
+    } else {
+      appStore.showSuccess(t('admin.dubias.backgroundCheckDone'))
+    }
     emit('completed', saved)
   } catch (err) {
     appStore.showError(extractApiErrorMessage(err, t('common.error')))
