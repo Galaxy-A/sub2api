@@ -69,6 +69,11 @@ type AccountHandler struct {
 	ollamaCloudUsage        *service.OllamaCloudUsageService
 	cfg                     *config.Config
 	opencodeGoUsage         *service.OpenCodeGoUsageService
+	dubiasService           *service.DubiasService
+}
+
+func (h *AccountHandler) SetDubiasService(s *service.DubiasService) {
+	h.dubiasService = s
 }
 
 // SetUpstreamBillingProbeService attaches the optional remote billing probe service.
@@ -183,12 +188,13 @@ type BulkUpdateAccountsRequest struct {
 }
 
 type BulkUpdateAccountFilters struct {
-	Platform    string `json:"platform"`
-	Type        string `json:"type"`
-	Status      string `json:"status"`
-	Group       string `json:"group"`
-	Search      string `json:"search"`
-	PrivacyMode string `json:"privacy_mode"`
+	Platform          string `json:"platform"`
+	Type              string `json:"type"`
+	Status            string `json:"status"`
+	Group             string `json:"group"`
+	Search            string `json:"search"`
+	PrivacyMode       string `json:"privacy_mode"`
+	FingerprintStatus string `json:"fingerprint_status"`
 }
 
 // CheckMixedChannelRequest represents check mixed channel risk request
@@ -678,7 +684,10 @@ func (h *AccountHandler) List(c *gin.Context) {
 		}
 	}
 
-	accounts, total, err := h.adminService.ListAccounts(c.Request.Context(), page, pageSize, platform, accountType, status, search, groupID, privacyMode, sortBy, sortOrder)
+	fingerprintStatus := strings.TrimSpace(c.Query("fingerprint_status"))
+	accounts, total, err := h.listAccountsWithFingerprintFilter(
+		c.Request.Context(), page, pageSize, platform, accountType, status, search, groupID, privacyMode, sortBy, sortOrder, fingerprintStatus,
+	)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -1257,6 +1266,116 @@ func (h *AccountHandler) scheduleOpenAIResponsesProbe(account *service.Account) 
 }
 
 // Delete handles deleting an account
+func matchAccountFingerprintStatus(fp *service.DubiasFingerprintSummary, fingerprintStatus string) bool {
+	switch fingerprintStatus {
+	case "alert":
+		return fp != nil && fp.AlertActive && !fp.AlertAcknowledged && (fp.Outcome == service.DubiasOutcomeMismatch || fp.Outcome == service.DubiasOutcomeNotModel)
+	case "enabled":
+		return fp != nil && fp.Enabled
+	case "unchecked":
+		return fp == nil || fp.LastCheckedAt == nil
+	case service.DubiasOutcomeMismatch:
+		return fp != nil && (fp.Outcome == service.DubiasOutcomeMismatch || fp.Outcome == service.DubiasOutcomeNotModel)
+	default:
+		return fp != nil && fp.Outcome == fingerprintStatus
+	}
+}
+
+func (h *AccountHandler) parseGroupFilterQuery(groupIDStr string) (int64, error) {
+	if groupIDStr == "" {
+		return 0, nil
+	}
+	if groupIDStr == accountListGroupUngroupedQueryValue {
+		return service.AccountListGroupUngrouped, nil
+	}
+	parsedGroupID, err := strconv.ParseInt(groupIDStr, 10, 64)
+	if err != nil || parsedGroupID < 0 {
+		return 0, infraerrors.BadRequest("INVALID_GROUP_FILTER", "invalid group filter")
+	}
+	return parsedGroupID, nil
+}
+
+func (h *AccountHandler) listAllAccountIDsWithFingerprintFilter(
+	ctx context.Context,
+	filters *BulkUpdateAccountFilters,
+) ([]int64, error) {
+	groupID, err := h.parseGroupFilterQuery(strings.TrimSpace(filters.Group))
+	if err != nil {
+		return nil, err
+	}
+	search := strings.TrimSpace(filters.Search)
+	if len(search) > 100 {
+		search = search[:100]
+	}
+	fpStatus := strings.TrimSpace(filters.FingerprintStatus)
+	var ids []int64
+	const pageSize = 500
+	for page := 1; ; page++ {
+		items, total, err := h.listAccountsWithFingerprintFilter(
+			ctx, page, pageSize,
+			filters.Platform, filters.Type, filters.Status, search,
+			groupID, strings.TrimSpace(filters.PrivacyMode), "id", "asc", fpStatus,
+		)
+		if err != nil {
+			return nil, err
+		}
+		for i := range items {
+			ids = append(ids, items[i].ID)
+		}
+		if len(items) == 0 || int64(len(ids)) >= total {
+			return ids, nil
+		}
+	}
+}
+
+func (h *AccountHandler) listAccountsWithFingerprintFilter(
+	ctx context.Context,
+	page, pageSize int,
+	platform, accountType, status, search string,
+	groupID int64,
+	privacyMode, sortBy, sortOrder, fingerprintStatus string,
+) ([]service.Account, int64, error) {
+	switch fingerprintStatus {
+	case "", "alert", "enabled", "unchecked", service.DubiasOutcomeMatch, service.DubiasOutcomeMismatch, service.DubiasOutcomeLow:
+	default:
+		return nil, 0, infraerrors.BadRequest("INVALID_FINGERPRINT_STATUS", "invalid fingerprint_status")
+	}
+	if fingerprintStatus == "" || h.dubiasService == nil {
+		return h.adminService.ListAccounts(ctx, page, pageSize, platform, accountType, status, search, groupID, privacyMode, sortBy, sortOrder)
+	}
+	offset := int64(page-1) * int64(pageSize)
+	scanPage := 1
+	const scanSize = 200
+	selected := make([]service.Account, 0, pageSize)
+	var matches int64
+	for {
+		items, total, err := h.adminService.ListAccounts(ctx, scanPage, scanSize, platform, accountType, status, search, groupID, privacyMode, sortBy, sortOrder)
+		if err != nil {
+			return nil, 0, err
+		}
+		ids := make([]int64, len(items))
+		for i := range items {
+			ids[i] = items[i].ID
+		}
+		batch, err := h.dubiasService.BatchSummaries(ctx, service.DubiasTargetAccount, ids)
+		if err != nil {
+			return nil, 0, err
+		}
+		for i := range items {
+			if matchAccountFingerprintStatus(batch[items[i].ID], fingerprintStatus) {
+				if matches >= offset && len(selected) < pageSize {
+					selected = append(selected, items[i])
+				}
+				matches++
+			}
+		}
+		if len(items) == 0 || int64(scanPage*scanSize) >= total {
+			return selected, matches, nil
+		}
+		scanPage++
+	}
+}
+
 // DELETE /api/v1/admin/accounts/:id
 func (h *AccountHandler) Delete(c *gin.Context) {
 	accountID, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -1269,6 +1388,9 @@ func (h *AccountHandler) Delete(c *gin.Context) {
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
+	}
+	if h.dubiasService != nil {
+		_ = h.dubiasService.DeleteAccount(c.Request.Context(), accountID)
 	}
 
 	response.Success(c, gin.H{"message": "Account deleted successfully"})
@@ -1913,6 +2035,11 @@ func (h *AccountHandler) BatchDelete(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
+	if h.dubiasService != nil {
+		for _, deletedID := range successIDs {
+			_ = h.dubiasService.DeleteAccount(c.Request.Context(), deletedID)
+		}
+	}
 
 	sort.Slice(successIDs, func(i, j int) bool { return successIDs[i] < successIDs[j] })
 	sort.Slice(failedIDs, func(i, j int) bool { return failedIDs[i] < failedIDs[j] })
@@ -2371,9 +2498,29 @@ func (h *AccountHandler) BulkUpdate(c *gin.Context) {
 		return
 	}
 
+	accountIDs := req.AccountIDs
+	filters := req.Filters
+	if len(accountIDs) == 0 && filters != nil && strings.TrimSpace(filters.FingerprintStatus) != "" {
+		matchedIDs, matchErr := h.listAllAccountIDsWithFingerprintFilter(c.Request.Context(), filters)
+		if matchErr != nil {
+			response.ErrorFrom(c, matchErr)
+			return
+		}
+		if len(matchedIDs) == 0 {
+			response.Success(c, &service.BulkUpdateAccountsResult{
+				SuccessIDs: []int64{},
+				FailedIDs:  []int64{},
+				Results:    []service.BulkUpdateAccountResult{},
+			})
+			return
+		}
+		accountIDs = matchedIDs
+		filters = nil
+	}
+
 	result, err := h.adminService.BulkUpdateAccounts(c.Request.Context(), &service.BulkUpdateAccountsInput{
-		AccountIDs:            req.AccountIDs,
-		Filters:               toServiceBulkUpdateAccountFilters(req.Filters),
+		AccountIDs:            accountIDs,
+		Filters:               toServiceBulkUpdateAccountFilters(filters),
 		Name:                  req.Name,
 		ProxyID:               req.ProxyID,
 		Concurrency:           req.Concurrency,

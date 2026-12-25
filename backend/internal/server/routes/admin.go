@@ -816,9 +816,8 @@ func registerChannelRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	}
 }
 
-func registerDubiasRoutes(admin *gin.RouterGroup, h *handler.Handlers, settingService *service.SettingService) {
+func registerDubiasRoutes(admin *gin.RouterGroup, h *handler.Handlers, _ *service.SettingService) {
 	d := h.Admin.Dubias
-	guard := channelMonitorAdminFeatureGuard(settingService)
 	group := admin.Group("/dubias")
 	group.GET("/proxy", d.ProbeProxy)
 	group.POST("/proxy", d.Proxy)
@@ -829,10 +828,12 @@ func registerDubiasRoutes(admin *gin.RouterGroup, h *handler.Handlers, settingSe
 	group.POST("/records", d.SaveRecord)
 	group.GET("/records/:target_type/:target_id", d.Record)
 	group.POST("/records/batch", d.BatchRecords)
-	group.GET("/alerts", guard, d.Alerts)
-	group.POST("/alerts/:monitor_id/ack", guard, d.Ack)
-	group.PUT("/monitors/:id/config", guard, d.Configure)
-	group.POST("/monitors/:id/run", guard, d.Run)
+	group.GET("/alerts", d.Alerts)
+	group.POST("/alerts/:account_id/ack", d.Ack)
+	group.PUT("/accounts/:id/config", d.ConfigureAccount)
+	group.POST("/accounts/batch-config", d.BatchConfigureAccounts)
+	group.POST("/accounts/:id/run", d.RunAccount)
+	group.POST("/accounts/batch-run", d.BatchRunAccounts)
 }
 
 func registerChannelMonitorRoutes(admin *gin.RouterGroup, h *handler.Handlers, settingService *service.SettingService) {

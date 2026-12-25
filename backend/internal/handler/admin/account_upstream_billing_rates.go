@@ -61,9 +61,10 @@ func (h *AccountHandler) GetUpstreamBillingRates(c *gin.Context) {
 		}
 	}
 
-	accounts, total, err := h.adminService.ListAccounts(
+	fingerprintStatus := strings.TrimSpace(c.Query("fingerprint_status"))
+	accounts, total, err := h.listAccountsWithFingerprintFilter(
 		c.Request.Context(), page, pageSize, platform, accountType, status,
-		search, groupID, privacyMode, sortBy, sortOrder,
+		search, groupID, privacyMode, sortBy, sortOrder, fingerprintStatus,
 	)
 	if err != nil {
 		response.ErrorFrom(c, err)

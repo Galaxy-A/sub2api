@@ -15,8 +15,8 @@
       <fieldset class="grid gap-3 md:grid-cols-2" :disabled="running">
         <div v-if="effectiveManaged" class="rounded-lg border border-gray-200 p-3 dark:border-dark-700">
           <div class="text-xs text-gray-500">{{ t('admin.dubias.target') }}</div>
-          <div class="mt-1 font-medium">{{ target?.name || monitor?.name }}</div>
-          <div class="mt-1 text-xs text-gray-500">{{ target?.platform || monitor?.provider }} · {{ target?.type || monitor?.primary_model }}</div>
+          <div class="mt-1 font-medium">{{ target?.name }}</div>
+          <div class="mt-1 text-xs text-gray-500">{{ target?.platform }} · {{ target?.type }}</div>
         </div>
         <div v-else class="space-y-2 rounded-lg border border-gray-200 p-3 dark:border-dark-700">
           <label class="input-label">{{ t('admin.dubias.endpoint') }}</label>
@@ -28,10 +28,69 @@
         </div>
         <div v-if="effectiveManaged" class="rounded-lg border border-gray-200 p-3 dark:border-dark-700">
           <div class="text-xs text-gray-500">{{ t('admin.dubias.model') }}</div>
-          <input v-model="model" class="input mt-1" list="dubias-account-models" />
+          <input v-model="model" class="input mt-1" list="dubias-account-models" :placeholder="t('admin.dubias.modelOptionalPlaceholder')" />
         </div>
         <datalist id="dubias-account-models"><option v-for="item in modelOptions" :key="item.id" :value="item.id">{{ item.display_name || item.id }}</option></datalist>
       </fieldset>
+
+      <div
+        v-if="effectiveManaged && target"
+        class="rounded-xl border border-violet-200 bg-violet-50/50 p-4 dark:border-violet-500/25 dark:bg-violet-500/10"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('admin.dubias.monitorConfig') }}</div>
+            <div v-if="savedSummary?.last_checked_at" class="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+              <span>{{ t('admin.dubias.lastCheckedAt', { time: new Date(savedSummary.last_checked_at).toLocaleString() }) }}</span>
+              <span v-if="savedSummary.outcome" class="rounded-full px-2 py-0.5 font-medium" :class="savedOutcomeClass">
+                {{ t(`admin.dubias.outcomes.${savedSummary.outcome}`) }}
+                <template v-if="savedSummary.tested_model">
+                  ({{ savedSummary.tested_model }} → {{ savedSummary.top_display_name || savedSummary.top_model || '—' }})
+                </template>
+              </span>
+            </div>
+          </div>
+          <label class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200">
+            <span>{{ t('admin.dubias.enableScheduled') }}</span>
+            <Toggle v-model="scheduledEnabled" />
+          </label>
+        </div>
+
+        <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div>
+            <label class="input-label">{{ t('admin.dubias.interval') }}</label>
+            <Select v-model="scheduledInterval" :options="scheduledIntervalOptions" />
+          </div>
+          <label class="flex items-center gap-2 pt-5 text-sm text-gray-700 dark:text-gray-200">
+            <input v-model="options.relaxed" type="checkbox" />
+            <span>{{ t('admin.dubias.options.relaxed') }}</span>
+          </label>
+          <label class="flex items-center gap-2 pt-5 text-sm text-gray-700 dark:text-gray-200">
+            <input v-model="scheduledShareStats" type="checkbox" />
+            <span>{{ t('admin.dubias.options.shareStats') }}</span>
+          </label>
+        </div>
+
+        <div class="mt-3 flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            :disabled="running || savingSchedule || runningBackground"
+            @click="runAccountBackground"
+          >
+            <Icon name="play" size="sm" class="mr-1" />
+            {{ runningBackground ? t('admin.dubias.runningBackground') : t('admin.dubias.runBackground') }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            :disabled="running || savingSchedule || runningBackground"
+            @click="saveAccountSchedule"
+          >
+            {{ savingSchedule ? t('common.submitting') : t('admin.dubias.saveSchedule') }}
+          </button>
+        </div>
+      </div>
 
       <fieldset class="grid gap-3 md:grid-cols-3" :disabled="running">
         <div><label class="input-label">{{ t('admin.dubias.effort') }}</label><input v-model="options.effort" class="input" :placeholder="t('admin.dubias.effortHint')" /></div>
@@ -92,27 +151,27 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import Toggle from '@/components/common/Toggle.vue'
+import Select from '@/components/common/Select.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { adminAPI } from '@/api/admin'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
-import type { ChannelMonitor } from '@/api/admin/channelMonitor'
 import type { Account } from '@/types'
 import { createTransport, defaultOptions, resolveRoute, checkWorker, type Connection, type DubiasAnalysis, type DubiasOutcome, type ConnectionMode, type DubiasOptionsConfig, type DubiasFingerprintSummary, type SaveDubiasRecordPayload } from '@/api/admin/dubias'
 import { useDubiasTelemetry } from '../dubiasTelemetry'
 import { completionBody, parseNumbers, readCompletion, requestEndpoint, throughputMeter, tokenizerReport as makeTokenizerReport, probeTokenizer, type DubiasRequestConfig } from '../upstream/dubiasShared.js'
 
 interface Sample { id: number; status: string; pending: boolean; text: string; error?: string; snapshot?: { ttftMs?: number; tokensPerSecond?: number }; expectedCount: number }
-const props = defineProps<{ show: boolean; account?: Account | null; monitor?: ChannelMonitor | null }>()
+const props = defineProps<{ show: boolean; account?: Account | null }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'completed', summary: DubiasFingerprintSummary | null): void }>()
 const { t } = useI18n()
 const appStore = useAppStore()
 const target = computed(() => props.account)
-const monitor = computed(() => props.monitor)
-const managed = computed(() => !!(props.account || props.monitor))
+const managed = computed(() => !!props.account)
 const customMode = ref(false)
 const effectiveManaged = computed(() => managed.value && !customMode.value)
-const targetTitle = computed(() => props.account?.name || props.monitor?.name || t('admin.dubias.custom'))
+const targetTitle = computed(() => (effectiveManaged.value && props.account ? props.account.name : t('admin.dubias.custom')))
 const baseUrl = ref('')
 const apiKey = ref('')
 const model = ref('')
@@ -147,6 +206,26 @@ const shareStats = computed({ get: () => telemetry.shareStats.value, set: (value
 const confidence = computed(() => analysis.value?.probability == null ? '—' : `${(analysis.value.probability * 100).toFixed(1)}%`)
 const outcomeClass = computed(() => ({ 'bg-emerald-100 text-emerald-700': outcome.value === 'match', 'bg-red-100 text-red-700': outcome.value === 'mismatch' || outcome.value === 'not_model', 'bg-amber-100 text-amber-700': outcome.value === 'low', 'bg-gray-100 text-gray-600': outcome.value === 'unscorable' }))
 
+const scheduledEnabled = ref(false)
+const scheduledInterval = ref('43200')
+const scheduledShareStats = ref(false)
+const savingSchedule = ref(false)
+const runningBackground = ref(false)
+const savedSummary = ref<DubiasFingerprintSummary | null>(null)
+const scheduledIntervalOptions = computed(() => [
+  { value: '21600', label: t('admin.dubias.intervals.h6') },
+  { value: '43200', label: t('admin.dubias.intervals.h12') },
+  { value: '86400', label: t('admin.dubias.intervals.h24') },
+  { value: '259200', label: t('admin.dubias.intervals.h72') },
+])
+const savedOutcomeClass = computed(() => {
+  const o = savedSummary.value?.outcome
+  if (o === 'match') return 'bg-emerald-100 text-emerald-700'
+  if (o === 'mismatch' || o === 'not_model' || o === 'error') return 'bg-red-100 text-red-700'
+  if (o === 'low') return 'bg-amber-100 text-amber-700'
+  return 'bg-gray-100 text-gray-600'
+})
+
 function resolveDefaultFormat() {
   if (props.account) {
     if (props.account.platform === 'anthropic') return 'anthropic'
@@ -154,37 +233,118 @@ function resolveDefaultFormat() {
     if (props.account.platform === 'openai' && (props.account.type === 'oauth' || props.account.type === 'setup-token')) return 'responses'
     return 'openai'
   }
-  if (props.monitor) {
-    if (props.monitor.fingerprint?.options?.format) return props.monitor.fingerprint.options.format
-    return defaultOptions(props.monitor.provider, props.monitor.api_mode === 'responses').format
-  }
   return 'openai'
 }
 
 function reset() {
+  Object.assign(options, defaultOptions(props.account?.platform, props.account?.platform === 'openai' && (props.account?.type === 'oauth' || props.account?.type === 'setup-token')))
   options.format = resolveDefaultFormat()
   customMode.value = false
   connectionMode.value = managed.value ? 'proxy' : 'auto'
-  model.value = props.monitor?.primary_model || ''
-  modelOptions.value = props.monitor
-    ? [props.monitor.primary_model, ...(props.monitor.extra_models || [])].map(id => ({ id }))
-    : []
-  baseUrl.value = props.monitor?.endpoint || ''
+  model.value = ''
+  modelOptions.value = []
+  baseUrl.value = ''
+  scheduledEnabled.value = false
+  scheduledInterval.value = '43200'
+  scheduledShareStats.value = false
+  savedSummary.value = null
   telemetry.resetRoute()
   samples.value = []
   analysis.value = null
   outcome.value = 'unscorable'
   tokenizerReport.value = null
 }
-watch(() => props.show, async show => { if (show) { reset(); await Promise.all([loadBank(), loadAccountModels()]) } else stop() })
+watch([() => props.show, () => props.account?.id], async ([show]) => {
+  if (show) {
+    reset()
+    await Promise.all([loadBank(), loadExistingAccountRecord(), loadAccountModels()])
+    if (!model.value && modelOptions.value.length > 0) {
+      model.value = modelOptions.value[0]?.id || ''
+    }
+  } else {
+    stop()
+  }
+})
 watch(effectiveManaged, isManaged => { if (isManaged) connectionMode.value = 'proxy' })
 watch(() => options.format, format => { if (format === 'gemini' && options.service_tier === 'ultrafast') options.service_tier = 'default' })
 async function loadBank() { try { bank.value = await adminAPI.dubias.bankInfo() } catch { bank.value = null } }
+async function loadExistingAccountRecord() {
+  if (!props.account) return
+  try {
+    const rec = await adminAPI.dubias.getRecord('account', props.account.id)
+    if (!rec) return
+    savedSummary.value = rec
+    scheduledEnabled.value = !!rec.enabled
+    scheduledInterval.value = String(rec.interval_seconds || 43200)
+    if (rec.options) {
+      if (rec.options.effort !== undefined) options.effort = rec.options.effort
+      if (rec.options.service_tier) options.service_tier = rec.options.service_tier
+      if (rec.options.stream !== undefined) options.stream = rec.options.stream
+      if (rec.options.parallel !== undefined) options.parallel = rec.options.parallel
+      if (rec.options.tokenizer_probe !== undefined) options.tokenizer_probe = rec.options.tokenizer_probe
+      if (rec.options.image_mode !== undefined) options.image_mode = rec.options.image_mode
+      if (rec.options.auto_verify !== undefined) options.auto_verify = rec.options.auto_verify
+      options.relaxed = rec.options.relaxed ?? true
+      scheduledShareStats.value = !!rec.options.share_stats
+      if (rec.options.model) model.value = rec.options.model
+      const isOAuthLocked = props.account.type === 'oauth' || props.account.type === 'setup-token'
+      if (!isOAuthLocked && rec.options.format && formats.includes(rec.options.format)) {
+        options.format = rec.options.format
+      }
+    }
+    if (!model.value && rec.tested_model) {
+      model.value = rec.tested_model
+    }
+  } catch {
+    savedSummary.value = null
+  }
+}
+async function saveAccountSchedule() {
+  if (!props.account || savingSchedule.value || runningBackground.value) return
+  savingSchedule.value = true
+  try {
+    const trimmedModel = model.value.trim()
+    const saved = await adminAPI.dubias.updateAccountConfig(props.account.id, {
+      enabled: scheduledEnabled.value,
+      interval_seconds: Number(scheduledInterval.value) || 43200,
+      model: trimmedModel,
+      options: {
+        ...options,
+        model: trimmedModel || undefined,
+        share_stats: scheduledShareStats.value,
+      },
+    })
+    savedSummary.value = saved
+    appStore.showSuccess(t('admin.dubias.scheduleSaved'))
+    emit('completed', saved)
+  } catch (err) {
+    appStore.showError(extractApiErrorMessage(err, t('common.error')))
+  } finally {
+    savingSchedule.value = false
+  }
+}
+async function runAccountBackground() {
+  if (!props.account || savingSchedule.value || runningBackground.value) return
+  runningBackground.value = true
+  try {
+    const saved = await adminAPI.dubias.runAccount(props.account.id, model.value.trim() || undefined)
+    savedSummary.value = saved
+    if (saved?.tested_model && !model.value.trim()) {
+      model.value = saved.tested_model
+    }
+    appStore.showSuccess(t('admin.dubias.backgroundCheckDone'))
+    emit('completed', saved)
+  } catch (err) {
+    appStore.showError(extractApiErrorMessage(err, t('common.error')))
+  } finally {
+    runningBackground.value = false
+  }
+}
 async function loadChallenges(signal: AbortSignal) {
   const fresh = await adminAPI.dubias.challenges(signal)
   if (!signal.aborted) challenges.value = fresh
 }
-async function loadAccountModels() { if (!props.account) return; try { modelOptions.value = await adminAPI.accounts.getAvailableModels(props.account.id) as Array<{ id: string; display_name?: string }>; if (!model.value) model.value = modelOptions.value[0]?.id || '' } catch { modelOptions.value = [] } }
+async function loadAccountModels() { if (!props.account) return; try { modelOptions.value = await adminAPI.accounts.getAvailableModels(props.account.id) as Array<{ id: string; display_name?: string }> } catch { modelOptions.value = [] } }
 function close() { stop(); emit('close') }
 function stop() {
   controller.value?.abort()
@@ -221,7 +381,6 @@ async function targetTransport(config: DubiasRequestConfig, signal: AbortSignal)
   const connection: Connection = {
     mode: connectionMode.value, workerUrl: workerUrl.value,
     account_id: effectiveManaged.value ? props.account?.id : undefined,
-    monitor_id: effectiveManaged.value ? props.monitor?.id : undefined,
     onHostHash: hash => { if (!signal.aborted) telemetry.managedHash.value = hash },
   }
   const route = await resolveRoute(connection, config, signal)
@@ -351,9 +510,9 @@ async function verify(signal = controller.value?.signal ?? new AbortController()
   outcome.value = result.outcome
   const hash = await telemetry.statsHash()
   const record: SaveDubiasRecordPayload = {
-    target_type: effectiveManaged.value ? props.account ? 'account' : 'channel_monitor' : undefined,
-    target_id: effectiveManaged.value ? props.account?.id ?? props.monitor?.id : undefined,
-    tested_model: model.value, options: { ...options, share_stats: !!hash },
+    target_type: effectiveManaged.value && props.account ? 'account' : undefined,
+    target_id: effectiveManaged.value ? props.account?.id : undefined,
+    tested_model: model.value, options: { ...options, model: model.value.trim() || undefined, share_stats: !!hash },
     analysis: result.analysis, outcome: result.outcome, tokenizer_report: tokenizerReport.value,
     api_host_hash: hash, share_stats: !!hash,
   }

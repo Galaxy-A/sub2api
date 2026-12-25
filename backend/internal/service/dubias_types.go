@@ -20,7 +20,8 @@ const (
 )
 
 type DubiasOptions struct {
-	Format         string `json:"format" binding:"oneof=openai responses anthropic gemini"`
+	Model          string `json:"model,omitempty" binding:"max=200"`
+	Format         string `json:"format" binding:"omitempty,oneof=openai responses anthropic gemini"`
 	Effort         string `json:"effort" binding:"max=32"`
 	ServiceTier    string `json:"service_tier" binding:"oneof=flex default fast ultrafast"`
 	Stream         bool   `json:"stream"`
@@ -47,10 +48,34 @@ func (o *DubiasOptions) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-type DubiasMonitorConfigInput struct {
+type DubiasAccountConfigInput struct {
 	Enabled         bool           `json:"enabled"`
 	IntervalSeconds int            `json:"interval_seconds" binding:"omitempty,min=60,max=2147483647"`
+	Model           string         `json:"model" binding:"max=200"`
 	Options         *DubiasOptions `json:"options"`
+}
+
+type DubiasBatchAccountConfigInput struct {
+	AccountIDs      []int64        `json:"account_ids" binding:"required,min=1,max=1000,dive,gt=0"`
+	Enabled         bool           `json:"enabled"`
+	IntervalSeconds int            `json:"interval_seconds" binding:"omitempty,min=60,max=2147483647"`
+	Model           string         `json:"model" binding:"max=200"`
+	Options         *DubiasOptions `json:"options"`
+}
+
+type DubiasRunAccountInput struct {
+	Model string `json:"model" binding:"max=200"`
+}
+
+type DubiasBatchRunAccountsInput struct {
+	AccountIDs []int64 `json:"account_ids" binding:"required,min=1,max=50,dive,gt=0"`
+	Model      string  `json:"model" binding:"max=200"`
+}
+
+type DubiasBatchRunAccountItem struct {
+	AccountID int64                     `json:"account_id"`
+	Summary   *DubiasFingerprintSummary `json:"summary,omitempty"`
+	Error     string                    `json:"error,omitempty"`
 }
 
 type DubiasFingerprintSummary struct {
@@ -96,7 +121,7 @@ type DubiasRepository interface {
 	BatchGetByTargets(context.Context, string, []int64) (map[int64]*DubiasFingerprintState, error)
 	UpsertConfig(context.Context, string, int64, bool, int, DubiasOptions) (*DubiasFingerprintState, error)
 	UpsertCheckResult(context.Context, *DubiasFingerprintState) (*DubiasFingerprintState, error)
-	ListDueMonitors(context.Context, time.Time, int) ([]*DubiasFingerprintState, error)
+	ListDueAccounts(context.Context, time.Time, int) ([]*DubiasFingerprintState, error)
 	ListActiveAlerts(context.Context, string) ([]*DubiasFingerprintState, error)
 	AcknowledgeAlert(context.Context, string, int64) error
 	DeleteByTarget(context.Context, string, int64) error
@@ -160,8 +185,8 @@ type DubiasRecordInput struct {
 
 type DubiasAlert struct {
 	*DubiasFingerprintSummary
-	MonitorID    int64  `json:"monitor_id"`
-	MonitorName  string `json:"monitor_name"`
-	Provider     string `json:"provider"`
-	PrimaryModel string `json:"primary_model"`
+	AccountID   int64  `json:"account_id"`
+	AccountName string `json:"account_name"`
+	Platform    string `json:"platform"`
+	AccountType string `json:"account_type"`
 }

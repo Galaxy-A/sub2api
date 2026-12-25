@@ -103,7 +103,7 @@ func (r *dubiasRepository) UpsertCheckResult(ctx context.Context, s *service.Dub
  (target_type,target_id,tested_model,top_model,top_display_name,outcome,probability,ranking_score,
  used_outputs,detector_version,tokenizer_verdict,result_json,error_message,last_checked_at,alert_active,options_json)
  SELECT $1::varchar,$2::bigint,$3,$4,$5,$6::varchar,$7,$8,$9,$10,$11,$12,$13,COALESCE($14,NOW()),$6 IN ('mismatch','not_model'),$15
- WHERE $1 <> 'channel_monitor' OR EXISTS (SELECT 1 FROM channel_monitors WHERE id=$2 FOR KEY SHARE)
+ WHERE $1 <> 'account' OR EXISTS (SELECT 1 FROM accounts WHERE id=$2 AND deleted_at IS NULL FOR KEY SHARE)
  ON CONFLICT (target_type,target_id) DO UPDATE SET
  tested_model=EXCLUDED.tested_model,top_model=EXCLUDED.top_model,top_display_name=EXCLUDED.top_display_name,
  outcome=EXCLUDED.outcome,probability=EXCLUDED.probability,ranking_score=EXCLUDED.ranking_score,
@@ -122,17 +122,19 @@ func dubiasNullableJSON(data json.RawMessage) any {
 	return string(data)
 }
 
-func (r *dubiasRepository) ListDueMonitors(ctx context.Context, now time.Time, limit int) ([]*service.DubiasFingerprintState, error) {
+func (r *dubiasRepository) ListDueAccounts(ctx context.Context, now time.Time, limit int) ([]*service.DubiasFingerprintState, error) {
 	return r.list(ctx, `SELECT `+dubiasColumns+` FROM dubias_fingerprint_states
- WHERE target_type='channel_monitor' AND enabled=TRUE
+ WHERE target_type='account' AND enabled=TRUE
  AND (last_checked_at IS NULL OR last_checked_at + interval_seconds * interval '1 second' <= $1)
- AND EXISTS (SELECT 1 FROM channel_monitors m WHERE m.id=target_id AND m.enabled)
+ AND EXISTS (SELECT 1 FROM accounts a WHERE a.id=target_id AND a.deleted_at IS NULL AND a.status='active')
  ORDER BY last_checked_at NULLS FIRST, target_id LIMIT $2`, now, limit)
 }
 
 func (r *dubiasRepository) ListActiveAlerts(ctx context.Context, kind string) ([]*service.DubiasFingerprintState, error) {
 	return r.list(ctx, `SELECT `+dubiasColumns+` FROM dubias_fingerprint_states
- WHERE target_type=$1 AND alert_active=TRUE ORDER BY last_checked_at DESC`, kind)
+ WHERE target_type=$1 AND alert_active=TRUE
+ AND ($1 <> 'account' OR EXISTS (SELECT 1 FROM accounts a WHERE a.id=target_id AND a.deleted_at IS NULL))
+ ORDER BY last_checked_at DESC`, kind)
 }
 
 func (r *dubiasRepository) AcknowledgeAlert(ctx context.Context, kind string, id int64) error {

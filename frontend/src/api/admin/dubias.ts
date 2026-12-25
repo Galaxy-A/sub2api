@@ -7,11 +7,12 @@ import {
 
 export type DubiasTarget = 'account' | 'channel_monitor'
 export type DubiasOutcome = 'match' | 'mismatch' | 'low' | 'not_model' | 'unscorable' | 'error'
-export type FingerprintFilter = 'alert' | 'match' | 'mismatch' | 'low' | 'unchecked'
+export type FingerprintFilter = 'alert' | 'enabled' | 'match' | 'mismatch' | 'low' | 'unchecked'
 export type ConnectionMode = 'auto' | 'direct' | 'proxy' | 'worker'
 export type Route = Exclude<ConnectionMode, 'auto'>
 
 export interface DubiasOptionsConfig {
+  model?: string
   format: DubiasFormat
   effort: string
   service_tier: DubiasServiceTier
@@ -32,13 +33,23 @@ export function defaultOptions(provider?: string, responses = false): DubiasOpti
   }
 }
 
-export interface DubiasMonitorConfig {
+export interface DubiasAccountConfig {
   enabled: boolean
   interval_seconds: number
+  model?: string
   options: DubiasOptionsConfig
 }
 
-export interface DubiasFingerprintSummary extends DubiasMonitorConfig {
+export interface DubiasAccountConfigPayload {
+  enabled: boolean
+  interval_seconds: number
+  model?: string
+  options?: Omit<DubiasOptionsConfig, 'format'> & { format?: DubiasFormat }
+}
+
+export type DubiasMonitorConfig = DubiasAccountConfig
+
+export interface DubiasFingerprintSummary extends DubiasAccountConfig {
   target_type: DubiasTarget
   target_id: number
   tested_model: string
@@ -55,11 +66,17 @@ export interface DubiasFingerprintSummary extends DubiasMonitorConfig {
   last_checked_at: string | null
 }
 
-export interface DubiasMonitorAlertItem extends DubiasFingerprintSummary {
-  monitor_id: number
-  monitor_name: string
-  provider: string
-  primary_model: string
+export interface DubiasAccountAlertItem extends DubiasFingerprintSummary {
+  account_id: number
+  account_name: string
+  platform: string
+  account_type: string
+}
+
+export interface DubiasBatchRunAccountItem {
+  account_id: number
+  summary?: DubiasFingerprintSummary | null
+  error?: string
 }
 
 export interface DubiasBankInfo {
@@ -130,16 +147,22 @@ export const dubiasAPI = {
     return data.items
   },
   async listAlerts() {
-    return (await apiClient.get<{ items: DubiasMonitorAlertItem[] }>(`${root}/alerts`)).data.items
+    return (await apiClient.get<{ items: DubiasAccountAlertItem[] }>(`${root}/alerts`)).data.items
   },
-  async ackAlert(id: number) {
-    await apiClient.post(`${root}/alerts/${id}/ack`)
+  async ackAlert(accountId: number) {
+    await apiClient.post(`${root}/alerts/${accountId}/ack`)
   },
-  async updateMonitorConfig(id: number, config: DubiasMonitorConfig) {
-    return (await apiClient.put<DubiasFingerprintSummary>(`${root}/monitors/${id}/config`, config)).data
+  async updateAccountConfig(accountId: number, config: DubiasAccountConfigPayload) {
+    return (await apiClient.put<DubiasFingerprintSummary>(`${root}/accounts/${accountId}/config`, config)).data
   },
-  async runMonitor(id: number) {
-    return (await apiClient.post<DubiasFingerprintSummary>(`${root}/monitors/${id}/run`, undefined, { timeout: 300000 })).data
+  async batchUpdateAccountConfig(payload: { account_ids: number[] } & DubiasAccountConfigPayload) {
+    return (await apiClient.post<{ items: Record<string, DubiasFingerprintSummary> }>(`${root}/accounts/batch-config`, payload)).data.items
+  },
+  async runAccount(accountId: number, model?: string) {
+    return (await apiClient.post<DubiasFingerprintSummary>(`${root}/accounts/${accountId}/run`, { model: model || '' }, { timeout: 300000 })).data
+  },
+  async batchRunAccounts(payload: { account_ids: number[]; model?: string }) {
+    return (await apiClient.post<{ results: DubiasBatchRunAccountItem[] }>(`${root}/accounts/batch-run`, payload, { timeout: 300000 })).data.results
   },
 }
 

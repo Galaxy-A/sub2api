@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 
 	utls "github.com/refraction-networking/utls"
 	"golang.org/x/net/proxy"
@@ -441,8 +442,8 @@ func buildClientHelloSpecFromProfile(profile *Profile) *utls.ClientHelloSpec {
 		}
 	}
 
-	// For default extension order with EnableGREASE, wrap with GREASE bookends
-	if enableGREASE && (profile == nil || len(profile.Extensions) == 0) {
+	// Wrap with GREASE bookends whenever EnableGREASE is set and no explicit GREASE IDs were listed
+	if enableGREASE && !slices.ContainsFunc(extOrder, isGREASEValue) {
 		extensions = append([]utls.TLSExtension{&utls.UtlsGREASEExtension{}}, extensions...)
 		extensions = append(extensions, &utls.UtlsGREASEExtension{})
 	}

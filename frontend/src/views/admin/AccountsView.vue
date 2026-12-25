@@ -139,6 +139,12 @@
                         </span>
                         <span class="flex-1 text-left">{{ t('admin.openaiIdentityProfiles.title') }}</span>
                       </button>
+                      <button class="account-tools-menu-item" @click="openBulkDubiasFromMenu">
+                        <span class="account-tools-menu-icon bg-violet-100 text-violet-600 dark:bg-violet-900/30 dark:text-violet-300">
+                          <Icon name="shield" size="sm" />
+                        </span>
+                        <span class="flex-1 text-left">{{ t('admin.dubias.monitorConfig') }}</span>
+                      </button>
 
                       <div class="my-2 border-t border-gray-100 dark:border-dark-700"></div>
                       <div class="px-2 py-2">
@@ -166,6 +172,39 @@
               </div>
             </template>
           </AccountTableActions>
+        </div>
+        <div
+          v-if="activeFingerprintAlerts.length > 0"
+          class="mt-2 rounded-xl border border-red-200 bg-red-50 p-3.5 text-red-800 dark:border-red-500/30 dark:bg-red-900/20 dark:text-red-200"
+        >
+          <div class="mb-2 flex items-center justify-between gap-2">
+            <span class="flex items-center gap-1.5 text-sm font-semibold">
+              <Icon name="exclamationTriangle" size="sm" />
+              {{ t('admin.dubias.alert') }} ({{ activeFingerprintAlerts.length }})
+            </span>
+            <button type="button" class="text-xs font-medium underline" @click="filterFingerprintAlerts">
+              {{ t('admin.dubias.filterAlertAccount') }}
+            </button>
+          </div>
+          <div class="space-y-1.5">
+            <div
+              v-for="alert in activeFingerprintAlerts"
+              :key="alert.account_id"
+              class="flex flex-wrap items-center gap-3 text-sm"
+            >
+              <span class="flex-1">
+                <strong>{{ alert.account_name }}</strong>
+                <span class="ml-1 font-mono text-xs opacity-75">#{{ alert.account_id }} · {{ alert.platform }}</span>
+                ：{{ alert.tested_model }} → {{ alert.top_display_name || alert.top_model }}
+              </span>
+              <button type="button" class="text-xs underline" @click="handleFingerprint({ id: alert.account_id })">
+                {{ t('admin.dubias.review') }}
+              </button>
+              <button type="button" class="text-xs underline" @click="ignoreFingerprintAlert(alert.account_id)">
+                {{ t('admin.dubias.ignore') }}
+              </button>
+            </div>
+          </div>
         </div>
         <div
           v-if="hasPendingListSync"
@@ -196,6 +235,7 @@
           @select-page="selectPage"
           @select-all-results="handleSelectAllResults"
           @toggle-schedulable="handleBulkToggleSchedulable"
+          @fingerprint-config="showBulkDubiasModal = true"
         />
         <div ref="accountTableRef" class="flex min-h-0 flex-1 flex-col overflow-hidden" :aria-busy="loading" :inert="loading && accounts.length > 0">
         <DataTable
@@ -250,14 +290,14 @@
                 </HelpTooltip>
                 <span v-else class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
                 <button
-                  v-if="fingerprintRecords[row.id]"
+                  v-if="fingerprintRecords[row.id] && (fingerprintRecords[row.id].outcome || fingerprintRecords[row.id].enabled)"
                   type="button"
                   class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                  :class="fingerprintBadgeClass(fingerprintRecords[row.id].outcome)"
+                  :class="fingerprintBadgeClass(fingerprintRecords[row.id])"
                   :title="fingerprintTitle(fingerprintRecords[row.id])"
                   @click.stop="handleFingerprint(row)"
                 >
-                  {{ fingerprintLabel(fingerprintRecords[row.id].outcome) }}
+                  {{ fingerprintLabel(fingerprintRecords[row.id]) }}
                 </button>
                 <button
                   v-if="row.type === 'apikey' || (row.platform === 'antigravity' && row.type === 'upstream')"
@@ -488,7 +528,14 @@
     <EditAccountModal :show="showEdit" :account="edAcc" :proxies="proxies" :groups="groups" @close="showEdit = false" @updated="handleAccountUpdated" />
     <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
     <AccountTestModal :show="showTest" :account="testingAcc" @close="closeTestModal" />
-    <DubiasInspectorDrawer :show="showFingerprint" :account="fingerprintAcc" @close="showFingerprint = false" @completed="reloadFingerprintRecords" />
+    <DubiasInspectorDrawer :show="showFingerprint" :account="fingerprintAcc" @close="showFingerprint = false" @completed="handleDubiasUpdated" />
+    <BulkDubiasConfigModal
+      :show="showBulkDubiasModal"
+      :account-ids="selIds"
+      @close="showBulkDubiasModal = false"
+      @updated="handleDubiasUpdated"
+      @open-custom="openCustomDubiasDrawer"
+    />
     <AccountStatsModal :show="showStats" :account="statsAcc" @close="closeStatsModal" />
     <ScheduledTestsPanel :show="showSchedulePanel" :account-id="scheduleAcc?.id ?? null" :model-options="scheduleModelOptions" @close="closeSchedulePanel" />
     <AccountActionMenu :show="menu.show" :account="menu.acc" :anchor-rect="menu.anchorRect" @close="menu.show = false" @test="handleTest" @fingerprint="handleFingerprint" @stats="handleViewStats" @schedule="handleSchedule" @duplicate="handleDuplicateAccount" @reauth="handleReAuth" @refresh-token="handleRefresh" @recover-state="handleRecoverState" @reset-quota="handleResetQuota" @set-privacy="handleSetPrivacy" @create-spark-shadow="handleCreateSparkShadow" />
@@ -550,7 +597,8 @@ import ReAuthAccountModal from '@/components/admin/account/ReAuthAccountModal.vu
 import AccountTestModal from '@/components/admin/account/AccountTestModal.vue'
 import AccountStatsModal from '@/components/admin/account/AccountStatsModal.vue'
 import DubiasInspectorDrawer from '@/features/dubias/components/DubiasInspectorDrawer.vue'
-import type { DubiasFingerprintSummary } from '@/api/admin/dubias'
+import BulkDubiasConfigModal from '@/components/admin/account/BulkDubiasConfigModal.vue'
+import type { DubiasAccountAlertItem, DubiasFingerprintSummary } from '@/api/admin/dubias'
 import ScheduledTestsPanel from '@/components/admin/account/ScheduledTestsPanel.vue'
 import type { SelectOption } from '@/components/common/Select.vue'
 import AccountStatusIndicator from '@/components/account/AccountStatusIndicator.vue'
@@ -605,6 +653,7 @@ type AccountBulkEditTarget =
         group?: string
         search?: string
         privacy_mode?: string
+        fingerprint_status?: string
         sort_by?: string
         sort_order?: AccountSortOrder
       }
@@ -642,8 +691,10 @@ const showCreateShadowDialog = ref(false)
 const showReAuth = ref(false)
 const showTest = ref(false)
 const showFingerprint = ref(false)
+const showBulkDubiasModal = ref(false)
 const fingerprintAcc = ref<Account | null>(null)
 const fingerprintRecords = reactive<Record<number, DubiasFingerprintSummary>>({})
+const activeFingerprintAlerts = ref<DubiasAccountAlertItem[]>([])
 const showStats = ref(false)
 const showErrorPassthrough = ref(false)
 const showTLSFingerprintProfiles = ref(false)
@@ -1184,6 +1235,7 @@ const {
     ...loadInitialAccountFilterValues(),
     type: '',
     privacy_mode: '',
+    fingerprint_status: '',
     group: '',
     search: '',
     lite: '1',
@@ -1285,6 +1337,7 @@ const buildUpstreamBillingRateFilters = () => {
     group: typeof rawParams.group === 'string' ? rawParams.group : '',
     search: typeof rawParams.search === 'string' ? rawParams.search : '',
     privacy_mode: typeof rawParams.privacy_mode === 'string' ? rawParams.privacy_mode : '',
+    fingerprint_status: typeof rawParams.fingerprint_status === 'string' ? rawParams.fingerprint_status : '',
     sort_by: sortState.sort_by,
     sort_order: sortState.sort_order
   }
@@ -1485,7 +1538,8 @@ const isAnyModalOpen = computed(() => {
     showSchedulePanel.value ||
     showErrorPassthrough.value ||
     showTLSFingerprintProfiles.value ||
-    showOpenAIIdentityProfiles.value
+    showOpenAIIdentityProfiles.value ||
+    showBulkDubiasModal.value
   )
 })
 
@@ -1565,6 +1619,7 @@ const refreshAccountsIncrementally = async () => {
         type?: string
         status?: string
         privacy_mode?: string
+        fingerprint_status?: string
         group?: string
         search?: string
         sort_by?: string
@@ -1582,6 +1637,7 @@ const refreshAccountsIncrementally = async () => {
       pagination.pages = result.data.pages || 0
       mergeAccountsIncrementally(result.data.items || [])
       hasPendingListSync.value = false
+      void reloadFingerprintRecords()
     }
     upstreamBillingNow.value = Date.now()
 
@@ -1594,7 +1650,7 @@ const refreshAccountsIncrementally = async () => {
 }
 
 const handleManualRefresh = async () => {
-  await Promise.all([load(), loadUpstreamBillingProbeGlobalState()])
+  await Promise.all([load(), loadUpstreamBillingProbeGlobalState(), loadFingerprintAlerts()])
   // Force usage cells to refetch /usage on explicit user refresh.
   usageManualRefreshToken.value += 1
 }
@@ -1659,6 +1715,17 @@ const openTLSFingerprintProfiles = () => {
 const openOpenAIIdentityProfiles = () => {
   closeAccountToolsDropdown()
   showOpenAIIdentityProfiles.value = true
+}
+
+const openBulkDubiasFromMenu = () => {
+  closeAccountToolsDropdown()
+  showBulkDubiasModal.value = true
+}
+
+const openCustomDubiasDrawer = () => {
+  showBulkDubiasModal.value = false
+  fingerprintAcc.value = null
+  showFingerprint.value = true
 }
 
 const syncPendingListChanges = async () => {
@@ -2175,6 +2242,7 @@ const buildBulkEditFilterSnapshot = () => {
     group: typeof rawParams.group === 'string' ? rawParams.group : '',
     search: typeof rawParams.search === 'string' ? rawParams.search : '',
     privacy_mode: typeof rawParams.privacy_mode === 'string' ? rawParams.privacy_mode : '',
+    fingerprint_status: typeof rawParams.fingerprint_status === 'string' ? rawParams.fingerprint_status : '',
     sort_by: typeof rawParams.sort_by === 'string' ? rawParams.sort_by : '',
     sort_order: sortOrder
   }
@@ -2251,10 +2319,25 @@ const buildAccountQueryFilters = () => ({
   status: params.status || '',
   group: params.group || '',
   privacy_mode: params.privacy_mode || '',
+  fingerprint_status: params.fingerprint_status || '',
   search: params.search || '',
   sort_by: sortState.sort_by,
   sort_order: sortState.sort_order
 })
+const matchesFingerprintFilter = (fp: DubiasFingerprintSummary | undefined, status: string) => {
+  switch (status) {
+    case 'alert':
+      return !!fp && fp.alert_active && !fp.alert_acknowledged && (fp.outcome === 'mismatch' || fp.outcome === 'not_model')
+    case 'enabled':
+      return !!fp && fp.enabled
+    case 'unchecked':
+      return !fp || !fp.last_checked_at
+    case 'mismatch':
+      return !!fp && (fp.outcome === 'mismatch' || fp.outcome === 'not_model')
+    default:
+      return !!fp && fp.outcome === status
+  }
+}
 const accountMatchesCurrentFilters = (account: Account) => {
   const filters = buildAccountQueryFilters()
   if (filters.platform && account.platform !== filters.platform) return false
@@ -2296,6 +2379,9 @@ const accountMatchesCurrentFilters = (account: Account) => {
   }
   const search = String(filters.search || '').trim().toLowerCase()
   if (search && !account.name.toLowerCase().includes(search)) return false
+  if (filters.fingerprint_status && !matchesFingerprintFilter(fingerprintRecords[account.id], filters.fingerprint_status)) {
+    return false
+  }
   return true
 }
 const mergeRuntimeFields = (oldAccount: Account, updatedAccount: Account): Account => ({
@@ -2411,9 +2497,16 @@ const handleExportData = async () => {
   if (exportingData.value) return
   exportingData.value = true
   try {
+    let exportIds = selIds.value
+    if (exportIds.length === 0 && params.fingerprint_status) {
+      exportIds = await fetchAllAccountIds(
+        (page, pageSize, requestFilters) => adminAPI.accounts.list(page, pageSize, requestFilters),
+        buildBulkEditFilterSnapshot()
+      )
+    }
     const dataPayload = await accountExportStepUp.run(() => adminAPI.accounts.exportData(
-      selIds.value.length > 0
-        ? { ids: selIds.value, includeProxies: includeProxyOnExport.value }
+      exportIds.length > 0 || params.fingerprint_status
+        ? { ids: exportIds, includeProxies: includeProxyOnExport.value }
         : {
             includeProxies: includeProxyOnExport.value,
             filters: buildAccountQueryFilters()
@@ -2462,22 +2555,29 @@ const handleTest = async (a: AccountListItem) => {
   testingAcc.value = account
   showTest.value = true
 }
-function fingerprintBadgeClass(outcome: DubiasFingerprintSummary['outcome']) {
-  if (outcome === 'match') return 'bg-emerald-100 text-emerald-700'
-  if (outcome === 'low') return 'bg-amber-100 text-amber-700'
-  if (outcome === 'mismatch' || outcome === 'not_model') return 'bg-red-100 text-red-700'
-  return 'bg-gray-100 text-gray-600'
+function fingerprintBadgeClass(rec: DubiasFingerprintSummary) {
+  const outcome = rec.outcome
+  if (outcome === 'match') return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+  if (outcome === 'low') return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
+  if (outcome === 'mismatch' || outcome === 'not_model' || outcome === 'error') return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+  if (!outcome && rec.enabled) return 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300'
+  return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
 }
 
-function fingerprintLabel(outcome: DubiasFingerprintSummary['outcome']) {
+function fingerprintLabel(rec: DubiasFingerprintSummary) {
+  const outcome = rec.outcome
   if (outcome === 'match') return t('admin.dubias.match')
   if (outcome === 'low') return t('admin.dubias.low')
   if (outcome === 'mismatch' || outcome === 'not_model') return t('admin.dubias.mismatch')
+  if (!outcome && rec.enabled) return t('admin.dubias.scheduledEnabled')
   return outcome ? t(`admin.dubias.outcomes.${outcome}`) : t('admin.dubias.unchecked')
 }
 
 function fingerprintTitle(rec: DubiasFingerprintSummary) {
-  return `${rec.tested_model} -> ${rec.top_display_name || rec.top_model}`
+  const base = rec.tested_model
+    ? `${rec.tested_model} -> ${rec.top_display_name || rec.top_model || '-'}`
+    : (rec.options?.model || t('admin.dubias.unchecked'))
+  return rec.enabled ? `${base} · ${t('admin.dubias.scheduledEnabled')}` : base
 }
 
 const handleFingerprint = async (a: Pick<AccountListItem, 'id'> | Account) => {
@@ -2488,14 +2588,47 @@ const handleFingerprint = async (a: Pick<AccountListItem, 'id'> | Account) => {
 }
 const reloadFingerprintRecords = async () => {
   const ids = accounts.value.map(account => account.id)
-  if (!ids.length) return
+  if (!ids.length) {
+    Object.keys(fingerprintRecords).forEach(id => delete fingerprintRecords[Number(id)])
+    return
+  }
   try {
-    const items = await adminAPI.dubias.batchGetRecords('account', ids)
+    const items = await adminAPI.dubias?.batchGetRecords?.('account', ids)
+    if (!items) return
     Object.keys(fingerprintRecords).forEach(id => delete fingerprintRecords[Number(id)])
     Object.entries(items).forEach(([id, item]) => { fingerprintRecords[Number(id)] = item })
   } catch {
     // Fingerprint records are an optional enhancement; account loading must remain usable.
   }
+}
+const loadFingerprintAlerts = async () => {
+  try {
+    const list = await adminAPI.dubias?.listAlerts?.()
+    if (!Array.isArray(list)) {
+      activeFingerprintAlerts.value = []
+      return
+    }
+    activeFingerprintAlerts.value = list.filter(
+      alert => !alert.alert_acknowledged && (alert.outcome === 'mismatch' || alert.outcome === 'not_model')
+    )
+  } catch {
+    activeFingerprintAlerts.value = []
+  }
+}
+const ignoreFingerprintAlert = async (accountId: number) => {
+  try {
+    await adminAPI.dubias?.ackAlert?.(accountId)
+    activeFingerprintAlerts.value = activeFingerprintAlerts.value.filter(a => a.account_id !== accountId)
+  } catch {
+    // Keep alert visible on error.
+  }
+}
+const filterFingerprintAlerts = () => {
+  ;(params as Record<string, unknown>).fingerprint_status = 'alert'
+  debouncedReload()
+}
+const handleDubiasUpdated = async () => {
+  await Promise.all([reloadFingerprintRecords(), loadFingerprintAlerts()])
 }
 const handleViewStats = async (a: AccountListItem) => {
   const account = await loadAccountDetails(a)
@@ -2724,6 +2857,7 @@ onMounted(async () => {
 
   load()
   loadUpstreamBillingProbeGlobalState()
+  void loadFingerprintAlerts()
   const [, groupsResult] = await Promise.allSettled([
     loadProxies(),
     adminAPI.groups.getAll()

@@ -47,16 +47,6 @@
         </div>
       </header>
 
-      <div v-if="activeAlerts.length" class="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800 dark:border-red-500/30 dark:bg-red-900/20 dark:text-red-200">
-        <button type="button" class="mb-2 text-sm font-medium underline" @click="filterAlerts">{{ t('admin.dubias.filterAlert') }}</button>
-        <div v-for="alert in activeAlerts" :key="alert.monitor_id" class="flex flex-wrap items-center gap-3">
-          <Icon name="exclamationTriangle" size="sm" />
-          <span class="flex-1">{{ alert.monitor_name }}：{{ alert.primary_model }} → {{ alert.top_display_name || alert.top_model }}</span>
-          <button class="text-xs underline" @click="fingerprintMonitor(alert)">{{ t('admin.dubias.review') }}</button>
-          <button class="text-xs underline" @click="ignoreAlert(alert.monitor_id)">{{ t('admin.dubias.ignore') }}</button>
-        </div>
-      </div>
-
       <MonitorSettingsPanel v-if="adminMonitorTab === 'v2'" />
       <TablePageLayout v-else>
       <template #filters>
@@ -64,7 +54,6 @@
           v-model:search="searchQuery"
           v-model:provider="providerFilter"
           v-model:enabled="enabledFilter"
-          v-model:fingerprint-status="fingerprintFilter"
           :loading="loading"
           @reload="reload"
           @create="openCreateDialog"
@@ -97,17 +86,6 @@
           <template #cell-primary_model="{ row }">
             <MonitorPrimaryModelCell :row="row" />
           </template>
-          <template #cell-fingerprint="{ row }">
-            <button
-              type="button"
-              class="rounded-full px-2 py-0.5 text-xs"
-              :class="fingerprintClass(row.fingerprint?.outcome)"
-              :title="row.fingerprint?.top_display_name || row.fingerprint?.top_model"
-              @click="fingerprintMonitor(row)"
-            >
-              {{ row.fingerprint?.outcome ? t('admin.dubias.outcomes.' + row.fingerprint.outcome) : t('admin.dubias.unchecked') }}
-            </button>
-          </template>
 
           <template #cell-availability_7d="{ row }">
             <span class="text-sm text-gray-900 dark:text-gray-100">{{ formatAvailability(row) }}</span>
@@ -130,7 +108,6 @@
               @duplicate="handleDuplicate"
               @edit="openEditDialog"
               @delete="handleDelete"
-              @fingerprint="fingerprintMonitor"
             />
           </template>
 
@@ -187,7 +164,6 @@
       @confirm="confirmDelete"
       @cancel="showDeleteDialog = false"
     />
-    <DubiasInspectorDrawer :show="showFingerprint" :monitor="fingerprintTarget" @close="showFingerprint = false" @completed="() => { reload(); loadAlerts() }" />
   </AppLayout>
 </template>
 
@@ -222,8 +198,6 @@ import MonitorActionsCell from '@/components/admin/monitor/MonitorActionsCell.vu
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 import MonitorSettingsPanel from '@/features/channel-monitor-v2/MonitorSettingsPanel.vue'
-import DubiasInspectorDrawer from '@/features/dubias/components/DubiasInspectorDrawer.vue'
-import type { DubiasMonitorAlertItem } from '@/api/admin/dubias'
 import { isChannelMonitorV1Mode } from '@/utils/featureFlags'
 
 const { t } = useI18n()
@@ -245,10 +219,6 @@ const runningId = ref<number | null>(null)
 const searchQuery = ref('')
 const providerFilter = ref<Provider | ''>('')
 const enabledFilter = ref<'' | 'true' | 'false'>('')
-const fingerprintFilter = ref<'' | 'alert' | 'match' | 'mismatch' | 'low' | 'unchecked'>('')
-const activeAlerts = ref<DubiasMonitorAlertItem[]>([])
-const showFingerprint = ref(false)
-const fingerprintTarget = ref<ChannelMonitor | null>(null)
 const pagination = reactive({ page: 1, page_size: getPersistedPageSize(), total: 0 })
 
 const showDialog = ref(false)
@@ -267,7 +237,6 @@ const columns = computed<Column[]>(() => [
   { key: 'name', label: t('admin.channelMonitor.columns.name'), sortable: false },
   { key: 'provider', label: t('admin.channelMonitor.columns.provider'), sortable: false },
   { key: 'primary_model', label: t('admin.channelMonitor.columns.primaryModel'), sortable: false },
-  { key: 'fingerprint', label: t('admin.dubias.monitorFingerprint'), sortable: false },
   { key: 'availability_7d', label: t('admin.channelMonitor.columns.availability7d'), sortable: false },
   { key: 'latency', label: t('admin.channelMonitor.columns.latency'), sortable: false },
   { key: 'enabled', label: t('admin.channelMonitor.columns.enabled'), sortable: false },
@@ -293,7 +262,6 @@ async function reload() {
     if (enabledFilter.value === 'true') params.enabled = true
     if (enabledFilter.value === 'false') params.enabled = false
     if (searchQuery.value.trim()) params.search = searchQuery.value.trim()
-    if (fingerprintFilter.value) params.fingerprint_status = fingerprintFilter.value
 
     const res = await adminAPI.channelMonitor.list(params, { signal: ctrl.signal })
     if (ctrl.signal.aborted || abortController !== ctrl) return
@@ -309,37 +277,6 @@ async function reload() {
       abortController = null
     }
   }
-}
-
-function filterAlerts() {
-  adminMonitorTab.value = 'legacy'
-  fingerprintFilter.value = 'alert'
-  pagination.page = 1
-  void reload()
-}
-
-function fingerprintClass(outcome?: DubiasMonitorAlertItem['outcome']) {
-  if (outcome === 'match') return 'bg-emerald-100 text-emerald-700'
-  if (outcome === 'mismatch' || outcome === 'not_model' || outcome === 'error') return 'bg-red-100 text-red-700'
-  if (outcome === 'low') return 'bg-amber-100 text-amber-700'
-  return 'bg-gray-100 text-gray-600'
-}
-
-async function fingerprintMonitor(row: ChannelMonitor | DubiasMonitorAlertItem) {
-  try {
-    fingerprintTarget.value = 'monitor_id' in row
-      ? monitors.value.find(item => item.id === row.monitor_id) ?? await adminAPI.channelMonitor.get(row.monitor_id)
-      : row
-    showFingerprint.value = true
-  } catch (err) {
-    appStore.showError(extractApiErrorMessage(err, t('admin.channelMonitor.loadError')))
-  }
-}
-async function ignoreAlert(id: number) {
-  try { await adminAPI.dubias.ackAlert(id); activeAlerts.value = activeAlerts.value.filter(alert => alert.monitor_id !== id) } catch { /* alert remains visible */ }
-}
-async function loadAlerts() {
-  try { activeAlerts.value = (await adminAPI.dubias.listAlerts()).filter(alert => !alert.alert_acknowledged && (alert.outcome === 'mismatch' || alert.outcome === 'not_model')) } catch { activeAlerts.value = [] }
 }
 
 function handleSearch() {
@@ -448,7 +385,6 @@ watch(adminMonitorTab, (tab) => {
   if (tab === 'legacy' && !loading.value && monitors.value.length === 0) void reload()
 })
 onMounted(() => {
-  void loadAlerts()
   if (adminMonitorTab.value === 'legacy') void reload()
 })
 onUnmounted(() => {

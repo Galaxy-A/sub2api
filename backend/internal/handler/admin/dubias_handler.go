@@ -2,6 +2,8 @@ package admin
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -159,33 +161,66 @@ func (h *DubiasHandler) Alerts(c *gin.Context) {
 	dubiasResult(c, gin.H{"items": alerts}, err)
 }
 
-func (h *DubiasHandler) Ack(c *gin.Context) {
-	id, err := strconv.ParseInt(c.Param("monitor_id"), 10, 64)
+func parseDubiasAccountID(c *gin.Context, param string) (int64, bool) {
+	id, err := strconv.ParseInt(c.Param(param), 10, 64)
 	if err != nil || id <= 0 {
-		response.ErrorFrom(c, infraerrors.BadRequest("INVALID_MONITOR_ID", "invalid monitor id"))
+		response.ErrorFrom(c, infraerrors.BadRequest("INVALID_ACCOUNT_ID", "invalid account id"))
+		return 0, false
+	}
+	return id, true
+}
+
+func (h *DubiasHandler) Ack(c *gin.Context) {
+	id, ok := parseDubiasAccountID(c, "account_id")
+	if !ok {
 		return
 	}
 	dubiasResult(c, nil, h.svc.AcknowledgeAlert(c.Request.Context(), id))
 }
 
-func (h *DubiasHandler) Configure(c *gin.Context) {
-	id, ok := ParseChannelMonitorID(c)
+func (h *DubiasHandler) ConfigureAccount(c *gin.Context) {
+	id, ok := parseDubiasAccountID(c, "id")
 	if !ok {
 		return
 	}
-	var req service.DubiasMonitorConfigInput
+	var req service.DubiasAccountConfigInput
 	if !bindDubias(c, &req) {
 		return
 	}
-	state, err := h.svc.SaveMonitorConfig(c.Request.Context(), id, req)
+	state, err := h.svc.SaveAccountConfig(c.Request.Context(), id, req)
 	dubiasResult(c, state, err)
 }
 
-func (h *DubiasHandler) Run(c *gin.Context) {
-	id, ok := ParseChannelMonitorID(c)
+func (h *DubiasHandler) BatchConfigureAccounts(c *gin.Context) {
+	var req service.DubiasBatchAccountConfigInput
+	if !bindDubias(c, &req) {
+		return
+	}
+	items, err := h.svc.BatchSaveAccountConfig(c.Request.Context(), req)
+	dubiasResult(c, gin.H{"items": items}, err)
+}
+
+func (h *DubiasHandler) RunAccount(c *gin.Context) {
+	id, ok := parseDubiasAccountID(c, "id")
 	if !ok {
 		return
 	}
-	state, err := h.svc.RunMonitorFingerprintCheck(c.Request.Context(), id)
+	var req service.DubiasRunAccountInput
+	if c.Request.Body != nil {
+		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+			response.ErrorFrom(c, infraerrors.BadRequest("DUBIAS_INVALID_INPUT", err.Error()))
+			return
+		}
+	}
+	state, err := h.svc.RunAccountFingerprintCheck(c.Request.Context(), id, req.Model)
 	dubiasResult(c, state, err)
+}
+
+func (h *DubiasHandler) BatchRunAccounts(c *gin.Context) {
+	var req service.DubiasBatchRunAccountsInput
+	if !bindDubias(c, &req) {
+		return
+	}
+	results := h.svc.BatchRunAccountFingerprintChecks(c.Request.Context(), req)
+	dubiasResult(c, gin.H{"results": results}, nil)
 }

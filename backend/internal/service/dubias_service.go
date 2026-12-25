@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,7 @@ import (
 	lmfpd "github.com/Ikaleio/dubias/sdk/go"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/klauspost/compress/zstd"
 	"github.com/tidwall/gjson"
@@ -701,45 +703,106 @@ func (s *DubiasService) BatchSummaries(ctx context.Context, kind string, ids []i
 	return out, nil
 }
 
-func (s *DubiasService) SaveMonitorConfig(ctx context.Context, id int64, in DubiasMonitorConfigInput) (*DubiasFingerprintState, error) {
-	if _, err := s.monitorService.Get(ctx, id); err != nil {
+func (s *DubiasService) SaveAccountConfig(ctx context.Context, id int64, in DubiasAccountConfigInput) (*DubiasFingerprintState, error) {
+	acc, err := s.accountRepo.GetByID(ctx, id)
+	if err != nil {
 		return nil, err
 	}
 	if in.IntervalSeconds == 0 {
 		in.IntervalSeconds = 43200
 	}
+	existing, _ := s.repo.GetByTarget(ctx, DubiasTargetAccount, id)
 	opts := DefaultDubiasOptions()
+	if existing != nil && existing.Options.Format != "" {
+		opts = existing.Options
+	}
 	if in.Options != nil {
+		prevFormat := opts.Format
 		opts = *in.Options
+		if opts.Format == "" {
+			opts.Format = prevFormat
+		}
 	}
-	return s.repo.UpsertConfig(ctx, DubiasTargetChannelMonitor, id, in.Enabled, in.IntervalSeconds, opts)
+	opts.Format = effectiveDubiasAccountFormat(&dubiasTarget{account: acc}, opts.Format)
+	modelName := strings.TrimSpace(in.Model)
+	if modelName == "" && in.Options != nil {
+		modelName = strings.TrimSpace(in.Options.Model)
+	}
+	opts.Model = modelName
+	return s.repo.UpsertConfig(ctx, DubiasTargetAccount, id, in.Enabled, in.IntervalSeconds, opts)
 }
 
-func (s *DubiasService) DeleteMonitor(ctx context.Context, id int64) error {
-	return s.repo.DeleteByTarget(ctx, DubiasTargetChannelMonitor, id)
-}
-
-func (s *DubiasService) ListAlerts(ctx context.Context) ([]DubiasAlert, error) {
-	states, err := s.repo.ListActiveAlerts(ctx, DubiasTargetChannelMonitor)
-	if err != nil {
-		return nil, err
+func (s *DubiasService) BatchSaveAccountConfig(ctx context.Context, in DubiasBatchAccountConfigInput) (map[int64]*DubiasFingerprintSummary, error) {
+	seen := make(map[int64]struct{}, len(in.AccountIDs))
+	out := make(map[int64]*DubiasFingerprintSummary, len(in.AccountIDs))
+	single := DubiasAccountConfigInput{
+		Enabled:         in.Enabled,
+		IntervalSeconds: in.IntervalSeconds,
+		Model:           in.Model,
+		Options:         in.Options,
 	}
-	alerts := make([]DubiasAlert, 0, len(states))
-	for _, state := range states {
-		m, err := s.monitorService.repo.GetByID(ctx, state.TargetID)
-		if errors.Is(err, ErrChannelMonitorNotFound) {
+	for _, id := range in.AccountIDs {
+		if id <= 0 {
 			continue
 		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		state, err := s.SaveAccountConfig(ctx, id, single)
 		if err != nil {
 			return nil, err
 		}
-		alerts = append(alerts, DubiasAlert{DubiasFingerprintSummary: state.Summary(), MonitorID: m.ID, MonitorName: m.Name, Provider: m.Provider, PrimaryModel: m.PrimaryModel})
+		out[id] = state.Summary()
+	}
+	return out, nil
+}
+
+func (s *DubiasService) DeleteAccount(ctx context.Context, id int64) error {
+	return s.repo.DeleteByTarget(ctx, DubiasTargetAccount, id)
+}
+
+func (s *DubiasService) ListAlerts(ctx context.Context) ([]DubiasAlert, error) {
+	states, err := s.repo.ListActiveAlerts(ctx, DubiasTargetAccount)
+	if err != nil {
+		return nil, err
+	}
+	if len(states) == 0 {
+		return []DubiasAlert{}, nil
+	}
+	ids := make([]int64, len(states))
+	for i, state := range states {
+		ids[i] = state.TargetID
+	}
+	accounts, err := s.accountRepo.GetByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]*Account, len(accounts))
+	for _, acc := range accounts {
+		if acc != nil {
+			byID[acc.ID] = acc
+		}
+	}
+	alerts := make([]DubiasAlert, 0, len(states))
+	for _, state := range states {
+		acc := byID[state.TargetID]
+		if acc == nil {
+			continue
+		}
+		alerts = append(alerts, DubiasAlert{
+			DubiasFingerprintSummary: state.Summary(),
+			AccountID:                acc.ID,
+			AccountName:              acc.Name,
+			Platform:                 acc.Platform,
+			AccountType:              acc.Type,
+		})
 	}
 	return alerts, nil
 }
 
-func (s *DubiasService) AcknowledgeAlert(ctx context.Context, id int64) error {
-	return s.repo.AcknowledgeAlert(ctx, DubiasTargetChannelMonitor, id)
+func (s *DubiasService) AcknowledgeAlert(ctx context.Context, accountID int64) error {
+	return s.repo.AcknowledgeAlert(ctx, DubiasTargetAccount, accountID)
 }
 
 func (s *DubiasService) SaveRecord(ctx context.Context, in DubiasRecordInput) (*DubiasFingerprintState, error) {
@@ -1010,26 +1073,37 @@ func readDubiasReply(resp *http.Response, format string, expected int, relaxed b
 
 var dubiasAPIs = map[string]lmfpd.API{"openai": lmfpd.APIChatCompletions, "responses": lmfpd.APIResponses, "anthropic": lmfpd.APIMessages, "gemini": lmfpd.APIGemini}
 
-func effectiveDubiasMonitorFormat(t *dubiasTarget, m *ChannelMonitor, configured string) string {
-	if t != nil && t.account != nil && t.account.IsOAuth() {
-		switch t.account.Platform {
-		case PlatformOpenAI:
-			return "responses"
-		case PlatformAnthropic:
-			return "anthropic"
-		case PlatformGemini:
-			return "gemini"
-		}
-	}
-	if m != nil {
-		switch m.Provider {
-		case PlatformAnthropic:
-			return "anthropic"
-		case PlatformGemini:
-			return "gemini"
-		case PlatformOpenAI:
-			if m.APIMode == "responses" {
+func effectiveDubiasAccountFormat(t *dubiasTarget, configured string) string {
+	if t != nil && t.account != nil {
+		a := t.account
+		if a.IsOAuth() {
+			switch a.Platform {
+			case PlatformOpenAI:
 				return "responses"
+			case PlatformAnthropic:
+				return "anthropic"
+			case PlatformGemini:
+				return "gemini"
+			case PlatformGrok:
+				return "openai"
+			}
+		} else {
+			switch a.Platform {
+			case PlatformAnthropic:
+				return "anthropic"
+			case PlatformGemini:
+				return "gemini"
+			case PlatformOpenAI:
+				if configured == "responses" {
+					return "responses"
+				}
+			default:
+				switch a.GetAPIProtocol() {
+				case APIProtocolAnthropic:
+					return "anthropic"
+				case APIProtocolResponses:
+					return "responses"
+				}
 			}
 		}
 	}
@@ -1039,16 +1113,73 @@ func effectiveDubiasMonitorFormat(t *dubiasTarget, m *ChannelMonitor, configured
 	return "openai"
 }
 
-func (s *DubiasService) sample(ctx context.Context, t *dubiasTarget, m *ChannelMonitor, opts DubiasOptions, ch lmfpd.Challenge) (string, string, error) {
-	format := effectiveDubiasMonitorFormat(t, m, opts.Format)
-	// BuildRequest only constructs a body and relative operation here; sendDubias
-	// binds the real credentials and destination after resolving the monitor.
-	built, err := lmfpd.BuildRequest(lmfpd.DetectConfig{BaseURL: "https://api.invalid", APIKey: "unused", Model: m.PrimaryModel,
-		API: dubiasAPIs[format], Effort: opts.Effort, ServiceTier: opts.ServiceTier, NoStream: !opts.Stream}, ch.Prompt)
+func resolveDubiasAccountModel(account *Account, state *DubiasFingerprintState, overrideModel string) string {
+	if m := strings.TrimSpace(overrideModel); m != "" {
+		return m
+	}
+	if state != nil {
+		if m := strings.TrimSpace(state.Options.Model); m != "" {
+			return m
+		}
+		if m := strings.TrimSpace(state.TestedModel); m != "" {
+			return m
+		}
+	}
+	if account == nil {
+		return openai.DefaultTestModel
+	}
+	if mapping := account.GetModelMapping(); len(mapping) > 0 {
+		keys := make([]string, 0, len(mapping))
+		for k := range mapping {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			target := strings.TrimSpace(mapping[k])
+			if target != "" && !strings.Contains(target, "*") {
+				return target
+			}
+			key := strings.TrimSpace(k)
+			if key != "" && !strings.Contains(key, "*") {
+				return key
+			}
+		}
+	}
+	if m := strings.TrimSpace(account.providerDefaultTestModel()); m != "" {
+		return m
+	}
+	switch account.Platform {
+	case PlatformAnthropic, PlatformAntigravity:
+		return claude.DefaultTestModel
+	case PlatformOpenAI:
+		return openai.DefaultTestModel
+	case PlatformGemini:
+		return geminiDefaultTestModel(account)
+	case PlatformGrok:
+		return "grok-3"
+	case PlatformDeepseek:
+		return "deepseek-chat"
+	case PlatformKimi:
+		return "kimi-k2-0711-preview"
+	case PlatformZhipu:
+		return "glm-4.5"
+	case PlatformMiniMax:
+		return "MiniMax-M1"
+	default:
+		return openai.DefaultTestModel
+	}
+}
+
+func (s *DubiasService) sampleAccount(ctx context.Context, t *dubiasTarget, accountID int64, modelName string, opts DubiasOptions, ch lmfpd.Challenge) (string, string, error) {
+	format := effectiveDubiasAccountFormat(t, opts.Format)
+	built, err := lmfpd.BuildRequest(lmfpd.DetectConfig{
+		BaseURL: "https://api.invalid", APIKey: "unused", Model: modelName,
+		API: dubiasAPIs[format], Effort: opts.Effort, ServiceTier: opts.ServiceTier, NoStream: !opts.Stream,
+	}, ch.Prompt)
 	if err != nil {
 		return "", "", err
 	}
-	req := DubiasProxyRequest{MonitorID: &m.ID, URL: built.URL, Format: format, Body: built.Body}
+	req := DubiasProxyRequest{AccountID: &accountID, URL: built.URL, Format: format, Body: built.Body}
 	ctx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
 	resp, hash, err := s.sendDubias(ctx, t, req)
@@ -1060,11 +1191,8 @@ func (s *DubiasService) sample(ctx context.Context, t *dubiasTarget, m *ChannelM
 	return text, hash, err
 }
 
-func (s *DubiasService) checkMonitor(ctx context.Context, m *ChannelMonitor, opts DubiasOptions) (*DubiasAnalysis, string, error) {
-	if m.PrimaryModel == "" || m.PrimaryModel == MonitorDefaultQuotaModel {
-		return nil, "", ErrChannelMonitorMissingPrimaryModel
-	}
-	t, err := s.monitorTarget(ctx, m)
+func (s *DubiasService) checkAccount(ctx context.Context, accountID int64, modelName string, opts DubiasOptions) (*DubiasAnalysis, string, error) {
+	t, err := s.accountTarget(ctx, accountID)
 	if err != nil {
 		return nil, "", err
 	}
@@ -1079,7 +1207,7 @@ func (s *DubiasService) checkMonitor(ctx context.Context, m *ChannelMonitor, opt
 	for i, ch := range challenges {
 		run := func() {
 			outputs[i].ExpectedCount = ch.ExpectedCount
-			outputs[i].Text, hashes[i], failures[i] = s.sample(ctx, t, m, opts, ch)
+			outputs[i].Text, hashes[i], failures[i] = s.sampleAccount(ctx, t, accountID, modelName, opts, ch)
 		}
 		if opts.Parallel {
 			wg.Go(run)
@@ -1102,39 +1230,48 @@ func (s *DubiasService) checkMonitor(ctx context.Context, m *ChannelMonitor, opt
 		}
 		return nil, "", errors.New("empty Dubias reply")
 	}
-	analysis, err := s.AnalyzeOutputs(ctx, m.PrimaryModel, outputs, !opts.Relaxed)
+	analysis, err := s.AnalyzeOutputs(ctx, modelName, outputs, !opts.Relaxed)
 	return analysis, hash, err
 }
 
-func (s *DubiasService) RunMonitorFingerprintCheck(ctx context.Context, id int64) (*DubiasFingerprintState, error) {
-	return s.runMonitor(ctx, id, false)
+func (s *DubiasService) RunAccountFingerprintCheck(ctx context.Context, accountID int64, overrideModel string) (*DubiasFingerprintState, error) {
+	return s.runAccount(ctx, accountID, overrideModel, false)
 }
 
-func (s *DubiasService) runMonitor(ctx context.Context, id int64, scheduled bool) (*DubiasFingerprintState, error) {
-	if _, busy := s.running.LoadOrStore(id, struct{}{}); busy {
+func (s *DubiasService) runAccount(ctx context.Context, accountID int64, overrideModel string, scheduled bool) (*DubiasFingerprintState, error) {
+	runKey := fmt.Sprintf("account:%d", accountID)
+	if _, busy := s.running.LoadOrStore(runKey, struct{}{}); busy {
 		return nil, infraerrors.Conflict("DUBIAS_RUNNING", "fingerprint check already running")
 	}
-	defer s.running.Delete(id)
-	m, err := s.monitorService.Get(ctx, id)
+	defer s.running.Delete(runKey)
+	acc, err := s.accountRepo.GetByID(ctx, accountID)
 	if err != nil {
 		return nil, err
 	}
-	config, err := s.repo.GetByTarget(ctx, DubiasTargetChannelMonitor, id)
+	config, err := s.repo.GetByTarget(ctx, DubiasTargetAccount, accountID)
 	if err != nil {
 		return nil, err
 	}
-	if scheduled && (config == nil || !config.Enabled || !m.Enabled || (config.LastCheckedAt != nil && time.Since(*config.LastCheckedAt) < time.Duration(config.IntervalSeconds)*time.Second)) {
+	if scheduled && (config == nil || !config.Enabled || acc.Status != StatusActive || (config.LastCheckedAt != nil && time.Since(*config.LastCheckedAt) < time.Duration(config.IntervalSeconds)*time.Second)) {
 		return nil, nil
 	}
 	opts := DefaultDubiasOptions()
 	if config != nil {
 		opts = config.Options
 	}
-	result, hash, checkErr := s.checkMonitor(ctx, m, opts)
+	testedModel := resolveDubiasAccountModel(acc, config, overrideModel)
+	result, hash, checkErr := s.checkAccount(ctx, accountID, testedModel, opts)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	state := &DubiasFingerprintState{DubiasFingerprintSummary: DubiasFingerprintSummary{TargetType: DubiasTargetChannelMonitor, TargetID: id, TestedModel: m.PrimaryModel}}
+	state := &DubiasFingerprintState{
+		DubiasFingerprintSummary: DubiasFingerprintSummary{
+			TargetType:  DubiasTargetAccount,
+			TargetID:    accountID,
+			TestedModel: testedModel,
+			Options:     opts,
+		},
+	}
 	if checkErr != nil {
 		state.Outcome = DubiasOutcomeError
 		state.ErrorMessage = "fingerprint check failed"
@@ -1142,7 +1279,7 @@ func (s *DubiasService) runMonitor(ctx context.Context, id int64, scheduled bool
 		if errors.As(checkErr, &appErr) {
 			state.ErrorMessage = appErr.Message
 		}
-		slog.Debug("Dubias monitor check failed", "monitor_id", id, "error", checkErr)
+		slog.Debug("Dubias account check failed", "account_id", accountID, "error", checkErr)
 	} else {
 		state.Outcome, state.DetectorVersion = result.Outcome, result.DetectorVersion
 		if err := state.setAnalysis(result.Analysis); err != nil {
@@ -1150,6 +1287,40 @@ func (s *DubiasService) runMonitor(ctx context.Context, id int64, scheduled bool
 		}
 	}
 	return s.persistDubias(ctx, state, opts.ShareStats, hash)
+}
+
+func (s *DubiasService) BatchRunAccountFingerprintChecks(ctx context.Context, in DubiasBatchRunAccountsInput) []DubiasBatchRunAccountItem {
+	seen := make(map[int64]struct{}, len(in.AccountIDs))
+	ids := make([]int64, 0, len(in.AccountIDs))
+	for _, id := range in.AccountIDs {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	results := make([]DubiasBatchRunAccountItem, len(ids))
+	sem := make(chan struct{}, 3)
+	var wg sync.WaitGroup
+	for idx, id := range ids {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			item := DubiasBatchRunAccountItem{AccountID: id}
+			state, err := s.RunAccountFingerprintCheck(ctx, id, in.Model)
+			if err != nil {
+				item.Error = err.Error()
+			} else if state != nil {
+				item.Summary = state.Summary()
+			}
+			results[idx] = item
+		})
+	}
+	wg.Wait()
+	return results
 }
 
 func (s *DubiasService) Start() {
@@ -1168,10 +1339,7 @@ func (s *DubiasService) Start() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if !s.monitorService.probeRuntime(ctx).Enabled {
-					continue
-				}
-				due, err := s.repo.ListDueMonitors(ctx, time.Now(), 5)
+				due, err := s.repo.ListDueAccounts(ctx, time.Now(), 5)
 				if err != nil {
 					slog.Warn("Dubias scheduling failed", "error", err)
 					continue
@@ -1180,8 +1348,8 @@ func (s *DubiasService) Start() {
 					if ctx.Err() != nil {
 						return
 					}
-					if _, err := s.runMonitor(ctx, state.TargetID, true); err != nil {
-						slog.Warn("Dubias monitor failed", "monitor_id", state.TargetID, "error", err)
+					if _, err := s.runAccount(ctx, state.TargetID, "", true); err != nil {
+						slog.Warn("Dubias account check failed", "account_id", state.TargetID, "error", err)
 					}
 				}
 			}
