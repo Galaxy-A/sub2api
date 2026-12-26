@@ -25,9 +25,9 @@ export interface DubiasOptionsConfig {
   share_stats: boolean
 }
 
-export function defaultOptions(provider?: string, responses = false): DubiasOptionsConfig {
+export function defaultOptions(): DubiasOptionsConfig {
   return {
-    format: provider === 'anthropic' ? 'anthropic' : provider === 'gemini' ? 'gemini' : responses ? 'responses' : 'openai',
+    format: 'responses',
     effort: '', service_tier: 'default', stream: true, parallel: true, relaxed: true,
     auto_verify: true, tokenizer_probe: false, image_mode: false, share_stats: false,
   }
@@ -158,8 +158,8 @@ export const dubiasAPI = {
   async batchUpdateAccountConfig(payload: { account_ids: number[] } & DubiasAccountConfigPayload) {
     return (await apiClient.post<{ items: Record<string, DubiasFingerprintSummary> }>(`${root}/accounts/batch-config`, payload)).data.items
   },
-  async runAccount(accountId: number, model?: string) {
-    return (await apiClient.post<DubiasFingerprintSummary>(`${root}/accounts/${accountId}/run`, { model: model || '' }, { timeout: 300000 })).data
+  async runAccount(accountId: number, model?: string, format?: DubiasFormat) {
+    return (await apiClient.post<DubiasFingerprintSummary>(`${root}/accounts/${accountId}/run`, { model: model || '', format: format || undefined }, { timeout: 300000 })).data
   },
   async batchRunAccounts(payload: { account_ids: number[]; model?: string }) {
     return (await apiClient.post<{ results: DubiasBatchRunAccountItem[] }>(`${root}/accounts/batch-run`, payload, { timeout: 300000 })).data.results

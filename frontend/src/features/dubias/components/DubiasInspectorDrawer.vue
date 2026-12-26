@@ -227,7 +227,7 @@ const showKey = ref(false)
 const workerUrl = ref('')
 const connectionMode = ref<ConnectionMode>('proxy')
 const options = reactive<DubiasOptionsConfig>(defaultOptions())
-const formats = ['openai', 'responses', 'anthropic', 'gemini'] as const
+const formats = ['responses', 'openai', 'anthropic', 'gemini'] as const
 const serviceTiers = ['flex', 'default', 'fast', 'ultrafast'] as const
 const visibleServiceTiers = computed(() => options.format === 'gemini' ? serviceTiers.filter(tier => tier !== 'ultrafast') : serviceTiers)
 const connectionModes = ['auto', 'direct', 'proxy', 'worker'] as const
@@ -282,19 +282,8 @@ const savedOutcomeClass = computed(() => {
   return 'bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300'
 })
 
-function resolveDefaultFormat() {
-  if (props.account) {
-    if (props.account.platform === 'anthropic') return 'anthropic'
-    if (props.account.platform === 'gemini') return 'gemini'
-    if (props.account.platform === 'openai' && (props.account.type === 'oauth' || props.account.type === 'setup-token')) return 'responses'
-    return 'openai'
-  }
-  return 'openai'
-}
-
 function reset() {
-  Object.assign(options, defaultOptions(props.account?.platform, props.account?.platform === 'openai' && (props.account?.type === 'oauth' || props.account?.type === 'setup-token')))
-  options.format = resolveDefaultFormat()
+  Object.assign(options, defaultOptions())
   customMode.value = false
   connectionMode.value = managed.value ? 'proxy' : 'auto'
   model.value = ''
@@ -429,10 +418,6 @@ async function loadExistingAccountRecord() {
       options.relaxed = rec.options.relaxed ?? true
       scheduledShareStats.value = !!rec.options.share_stats
       if (rec.options.model) model.value = rec.options.model
-      const isOAuthLocked = props.account.type === 'oauth' || props.account.type === 'setup-token'
-      if (!isOAuthLocked && rec.options.format && formats.includes(rec.options.format)) {
-        options.format = rec.options.format
-      }
     }
     if (!model.value && rec.tested_model && rec.outcome !== 'error') {
       model.value = rec.tested_model
@@ -469,7 +454,7 @@ async function runAccountBackground() {
   if (!props.account || savingSchedule.value || runningBackground.value) return
   runningBackground.value = true
   try {
-    const saved = await adminAPI.dubias.runAccount(props.account.id, model.value.trim() || undefined)
+    const saved = await adminAPI.dubias.runAccount(props.account.id, model.value.trim() || undefined, options.format)
     savedSummary.value = saved
     if (saved?.tested_model && !model.value.trim()) {
       model.value = saved.tested_model

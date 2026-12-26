@@ -1251,13 +1251,19 @@ func effectiveDubiasAccountFormat(t *dubiasTarget, configured string) string {
 				case APIProtocolResponses:
 					return "responses"
 				}
+				switch a.Platform {
+				case PlatformGrok, PlatformDeepseek, PlatformKimi, PlatformZhipu, PlatformMiniMax:
+					if configured == "" || configured == "responses" {
+						return "openai"
+					}
+				}
 			}
 		}
 	}
 	if _, ok := dubiasAPIs[configured]; ok {
 		return configured
 	}
-	return "openai"
+	return "responses"
 }
 
 func resolveDubiasAccountModel(account *Account, state *DubiasFingerprintState, overrideModel string) string {
@@ -1383,11 +1389,15 @@ func (s *DubiasService) checkAccount(ctx context.Context, accountID int64, model
 	return analysis, hash, err
 }
 
-func (s *DubiasService) RunAccountFingerprintCheck(ctx context.Context, accountID int64, overrideModel string) (*DubiasFingerprintState, error) {
-	return s.runAccount(ctx, accountID, overrideModel, false)
+func (s *DubiasService) RunAccountFingerprintCheck(ctx context.Context, accountID int64, overrideModel string, overrideFormat ...string) (*DubiasFingerprintState, error) {
+	var fmtOverride string
+	if len(overrideFormat) > 0 {
+		fmtOverride = strings.TrimSpace(overrideFormat[0])
+	}
+	return s.runAccount(ctx, accountID, overrideModel, fmtOverride, false)
 }
 
-func (s *DubiasService) runAccount(ctx context.Context, accountID int64, overrideModel string, scheduled bool) (*DubiasFingerprintState, error) {
+func (s *DubiasService) runAccount(ctx context.Context, accountID int64, overrideModel, overrideFormat string, scheduled bool) (*DubiasFingerprintState, error) {
 	runKey := fmt.Sprintf("account:%d", accountID)
 	if _, busy := s.running.LoadOrStore(runKey, struct{}{}); busy {
 		return nil, infraerrors.Conflict("DUBIAS_RUNNING", "fingerprint check already running")
@@ -1406,7 +1416,14 @@ func (s *DubiasService) runAccount(ctx context.Context, accountID int64, overrid
 	}
 	opts := DefaultDubiasOptions()
 	if config != nil {
+		defaultFmt := opts.Format
 		opts = config.Options
+		if !config.Enabled {
+			opts.Format = defaultFmt
+		}
+	}
+	if _, ok := dubiasAPIs[overrideFormat]; ok {
+		opts.Format = overrideFormat
 	}
 	testedModel := resolveDubiasAccountModel(acc, config, overrideModel)
 	result, hash, checkErr := s.checkAccount(ctx, accountID, testedModel, opts)
@@ -1500,7 +1517,7 @@ func (s *DubiasService) Start() {
 					if ctx.Err() != nil {
 						return
 					}
-					if _, err := s.runAccount(ctx, state.TargetID, "", true); err != nil {
+					if _, err := s.runAccount(ctx, state.TargetID, "", "", true); err != nil {
 						slog.Warn("Dubias account check failed", "account_id", state.TargetID, "error", err)
 					}
 				}

@@ -35,7 +35,7 @@ type DubiasOptions struct {
 }
 
 func DefaultDubiasOptions() DubiasOptions {
-	return DubiasOptions{Format: "openai", ServiceTier: "default", Stream: true, Parallel: true, Relaxed: true, AutoVerify: true, ShareStats: false}
+	return DubiasOptions{Format: "responses", ServiceTier: "default", Stream: true, Parallel: true, Relaxed: true, AutoVerify: true, ShareStats: false}
 }
 
 // Preserve explicit false values, including the telemetry opt-out, on partial JSON inputs.
@@ -65,7 +65,8 @@ type DubiasBatchAccountConfigInput struct {
 }
 
 type DubiasRunAccountInput struct {
-	Model string `json:"model" binding:"max=200"`
+	Model  string `json:"model" binding:"max=200"`
+	Format string `json:"format,omitempty" binding:"omitempty,oneof=openai responses anthropic gemini"`
 }
 
 type DubiasBatchRunAccountsInput struct {

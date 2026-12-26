@@ -212,7 +212,7 @@ func (h *DubiasHandler) RunAccount(c *gin.Context) {
 			return
 		}
 	}
-	state, err := h.svc.RunAccountFingerprintCheck(c.Request.Context(), id, req.Model)
+	state, err := h.svc.RunAccountFingerprintCheck(c.Request.Context(), id, req.Model, req.Format)
 	dubiasResult(c, state, err)
 }
 
