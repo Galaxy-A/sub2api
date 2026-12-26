@@ -10,6 +10,8 @@
       @refresh="refresh()"
     />
 
+    <HallGroupVerificationStrip class="mb-4" />
+
     <MonitorCardGrid
       :items="items"
       :window="currentWindow"
@@ -45,6 +47,7 @@ import MonitorHero, {
   type OverallStatus,
 } from '@/components/user/monitor/MonitorHero.vue'
 import MonitorCardGrid from '@/components/user/monitor/MonitorCardGrid.vue'
+import HallGroupVerificationStrip from '@/components/channels/HallGroupVerificationStrip.vue'
 import MonitorDetailDialog from '@/components/user/MonitorDetailDialog.vue'
 import { DEFAULT_INTERVAL_SECONDS, STATUS_OPERATIONAL } from '@/constants/channelMonitor'
 import { useAutoRefresh } from '@/composables/useAutoRefresh'

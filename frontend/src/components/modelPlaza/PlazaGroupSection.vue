@@ -31,6 +31,21 @@
         >
           {{ t('modelPlaza.badges.subscription') }}
         </span>
+        <button
+          v-if="hallDetection?.detection"
+          type="button"
+          class="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/80 px-2.5 py-0.5 text-xs font-medium text-emerald-800 transition-colors hover:bg-emerald-100 dark:border-emerald-800/60 dark:bg-emerald-900/30 dark:text-emerald-200"
+          @click="showHallModal = true"
+        >
+          <img
+            v-if="previewUrl"
+            :src="previewUrl"
+            :alt="group.name"
+            loading="lazy"
+            class="h-5 w-5 rounded object-cover"
+          />
+          <span>{{ t('hallDetection.viewDetailBtn') }}</span>
+        </button>
       </div>
       <p v-if="group.description" class="mt-2 text-sm text-gray-500 dark:text-dark-400">
         {{ group.description }}
@@ -70,16 +85,30 @@
         {{ t('modelPlaza.detail.noModels') }}
       </p>
     </div>
+
+    <HallDetectionModal
+      v-if="hallDetection?.detection"
+      :show="showHallModal"
+      :title="group.name"
+      :detection="hallDetection.detection"
+      :local-group-id="group.id"
+      @close="showHallModal = false"
+    />
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'
+import HallDetectionModal from '@/components/channels/HallDetectionModal.vue'
 import PlazaModelPricingTable from './PlazaModelPricingTable.vue'
 import type { ModelPlazaGroup } from '@/api/modelPlaza'
+import {
+  resolveHallArtifactUrl,
+  type HallPublicGroupDetection
+} from '@/api/hallDetections'
 import type { GroupPlatform, SubscriptionType } from '@/types'
 import { platformBorderStrongClass } from '@/utils/platformColors'
 import { hasPeakRate, formatPeakRateWindow, serverTimezoneLabel } from '@/utils/peak-rate'
@@ -87,7 +116,16 @@ import { useAppStore } from '@/stores/app'
 
 const props = defineProps<{
   group: ModelPlazaGroup
+  hallDetection?: HallPublicGroupDetection
 }>()
+
+const showHallModal = ref(false)
+const previewUrl = computed(() =>
+  resolveHallArtifactUrl(
+    props.hallDetection?.detection?.image?.preview_url ||
+      props.hallDetection?.detection?.image?.url
+  )
+)
 
 const { t } = useI18n()
 const appStore = useAppStore()

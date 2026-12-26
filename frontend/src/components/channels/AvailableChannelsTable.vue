@@ -111,6 +111,21 @@
                     <Icon name="clock" size="xs" class="h-3 w-3" />
                     {{ peakRateLabel(g) }}
                   </span>
+                  <button
+                    v-if="hallDetections?.[g.id]?.detection"
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800/60 dark:bg-emerald-900/30 dark:text-emerald-200"
+                    @click="openHallModal(g.id, g.name)"
+                  >
+                    <img
+                      v-if="groupPreviewUrl(g.id)"
+                      :src="groupPreviewUrl(g.id)"
+                      :alt="g.name"
+                      loading="lazy"
+                      class="h-3.5 w-3.5 rounded object-cover"
+                    />
+                    <span>{{ t('hallDetection.viewDetailBtn') }}</span>
+                  </button>
                 </div>
               </div>
               <div
@@ -145,6 +160,21 @@
                     <Icon name="clock" size="xs" class="h-3 w-3" />
                     {{ peakRateLabel(g) }}
                   </span>
+                  <button
+                    v-if="hallDetections?.[g.id]?.detection"
+                    type="button"
+                    class="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800/60 dark:bg-emerald-900/30 dark:text-emerald-200"
+                    @click="openHallModal(g.id, g.name)"
+                  >
+                    <img
+                      v-if="groupPreviewUrl(g.id)"
+                      :src="groupPreviewUrl(g.id)"
+                      :alt="g.name"
+                      loading="lazy"
+                      class="h-3.5 w-3.5 rounded object-cover"
+                    />
+                    <span>{{ t('hallDetection.viewDetailBtn') }}</span>
+                  </button>
                 </div>
               </div>
               <span v-if="section.groups.length === 0" class="text-xs text-gray-400">-</span>
@@ -316,16 +346,31 @@
         </div>
       </section>
     </div>
+
+    <HallDetectionModal
+      v-if="activeGroupModal"
+      :show="true"
+      :title="activeGroupModal.name"
+      :detection="hallDetections?.[activeGroupModal.id]?.detection || null"
+      :local-group-id="activeGroupModal.id"
+      @close="activeGroupModal = null"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'
+import HallDetectionModal from './HallDetectionModal.vue'
 import SupportedModelChip from './SupportedModelChip.vue'
 import type { UserAvailableChannel, UserAvailableGroup, UserChannelPlatformSection } from '@/api/channels'
+import {
+  resolveHallArtifactUrl,
+  type HallPublicGroupDetection
+} from '@/api/hallDetections'
 import type { GroupPlatform, SubscriptionType } from '@/types'
 import { platformBadgeClass } from '@/utils/platformColors'
 import { useAppStore } from '@/stores/app'
@@ -347,7 +392,19 @@ const props = defineProps<{
   emptyLabel: string
   /** 用户专属倍率（group_id → multiplier）；无专属时由 GroupBadge 仅显示默认倍率。 */
   userGroupRates: Record<number, number>
+  hallDetections?: Record<number, HallPublicGroupDetection>
 }>()
+
+const activeGroupModal = ref<{ id: number; name: string } | null>(null)
+
+function groupPreviewUrl(groupId: number): string {
+  const det = props.hallDetections?.[groupId]?.detection
+  return resolveHallArtifactUrl(det?.image?.preview_url || det?.image?.url)
+}
+
+function openHallModal(id: number, name: string) {
+  activeGroupModal.value = { id, name }
+}
 
 // Suppress unused warning — props is accessed via template automatically but
 // the explicit reference here keeps the linter from flagging userGroupRates.

@@ -998,6 +998,7 @@ var ProviderSet = wire.NewSet(
 	ProvideBalanceNotifyService,
 	ProvideChannelMonitorService,
 	ProvideDubiasService,
+	NewUpstreamHallService,
 	ProvideChannelMonitorRunner,
 	NewChannelMonitorQuotaFetcher,
 	ProvideChannelMonitorV2Service,
@@ -1153,6 +1154,7 @@ func ProvideChannelMonitorRunner(
 	settingService *SettingService,
 	quotaFetcher *ChannelMonitorQuotaFetcher,
 	dubias *DubiasService,
+	upstreamHall *UpstreamHallService,
 ) *ChannelMonitorRunner {
 	r := NewChannelMonitorRunner(svc, settingService)
 	if svc != nil {
@@ -1162,9 +1164,21 @@ func ProvideChannelMonitorRunner(
 		svc.SetScheduler(r)
 		svc.SetQuotaFetcher(quotaFetcher)
 	}
+	var stopHooks []func()
 	if dubias != nil {
-		r.SetStopHook(dubias.Stop)
+		stopHooks = append(stopHooks, dubias.Stop)
 		dubias.Start()
+	}
+	if upstreamHall != nil {
+		stopHooks = append(stopHooks, upstreamHall.Stop)
+		upstreamHall.Start()
+	}
+	if len(stopHooks) > 0 {
+		r.SetStopHook(func() {
+			for _, fn := range stopHooks {
+				fn()
+			}
+		})
 	}
 	r.Start()
 	return r

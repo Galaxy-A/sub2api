@@ -193,6 +193,9 @@
         </div>
       </section>
 
+      <!-- Live Hall Model Verification & Generated Images Strip -->
+      <HallGroupVerificationStrip />
+
       <!-- Overview KPI: success · TTFT · tokens/s(optional) · cache · (+ RPM when throughput visible) -->
       <section
         v-if="snapshot"
@@ -475,6 +478,7 @@ import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { isChannelMonitorThroughputHidden, isChannelMonitorUserRankingHidden } from '@/utils/featureFlags'
 import * as api from '@/api/channelMonitorV2'
+import HallGroupVerificationStrip from '@/components/channels/HallGroupVerificationStrip.vue'
 import type {
   HealthState,
   MonitorDimensions,

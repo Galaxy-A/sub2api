@@ -108,6 +108,9 @@ func RegisterAdminRoutes(
 		// OpenAI 身份模板管理
 		registerOpenAIIdentityProfileRoutes(admin, h)
 
+		// 上游大厅选品与利润同步
+		registerUpstreamHallRoutes(admin, h)
+
 		// 本地进程插件管理
 		registerPluginRoutes(admin, h, stepUpAuth)
 
@@ -192,6 +195,23 @@ func registerAdminAPIKeyRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	apiKeys := admin.Group("/api-keys")
 	{
 		apiKeys.PUT("/:id", h.Admin.APIKey.UpdateGroup)
+	}
+}
+
+func registerUpstreamHallRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	if h.Admin.UpstreamHall == nil {
+		return
+	}
+	hall := admin.Group("/upstream-hall")
+	{
+		hall.GET("/settings", h.Admin.UpstreamHall.GetSettings)
+		hall.PUT("/settings", h.Admin.UpstreamHall.UpdateSettings)
+		hall.GET("/catalog", h.Admin.UpstreamHall.GetCatalog)
+		hall.GET("/providers/:group_id/images", h.Admin.UpstreamHall.GetProviderImages)
+		hall.GET("/bindings", h.Admin.UpstreamHall.ListBindings)
+		hall.POST("/bindings", h.Admin.UpstreamHall.UpsertBinding)
+		hall.DELETE("/bindings/:account_id", h.Admin.UpstreamHall.RemoveBinding)
+		hall.POST("/sync", h.Admin.UpstreamHall.SyncNow)
 	}
 }
 

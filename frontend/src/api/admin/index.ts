@@ -31,6 +31,7 @@ import openAIIdentityProfileAPI from './openaiIdentityProfile'
 import channelsAPI from './channels'
 import channelMonitorAPI from './channelMonitor'
 import dubiasAPI from './dubias'
+import upstreamHallAPI from './upstreamHall'
 import channelMonitorTemplateAPI from './channelMonitorTemplate'
 import adminPaymentAPI from './payment'
 import affiliatesAPI from './affiliates'
@@ -71,6 +72,7 @@ export const adminAPI = {
   channels: channelsAPI,
   channelMonitor: channelMonitorAPI,
   dubias: dubiasAPI,
+  upstreamHall: upstreamHallAPI,
   channelMonitorTemplate: channelMonitorTemplateAPI,
   payment: adminPaymentAPI,
   affiliates: affiliatesAPI,
@@ -109,6 +111,7 @@ export {
   channelsAPI,
   channelMonitorAPI,
   dubiasAPI,
+  upstreamHallAPI,
   channelMonitorTemplateAPI,
   adminPaymentAPI,
   affiliatesAPI,

@@ -502,6 +502,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/channels/hall',
+    name: 'AdminUpstreamHall',
+    component: () => import('@/views/admin/UpstreamHallView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Upstream Hall & Profit Pricing',
+      titleKey: 'admin.upstreamHall.title',
+      descriptionKey: 'admin.upstreamHall.description'
+    }
+  },
+  {
     path: '/admin/channels/monitor',
     name: 'AdminChannelMonitor',
     component: () => import('@/views/admin/ChannelMonitorView.vue'),

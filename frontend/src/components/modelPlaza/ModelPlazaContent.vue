@@ -50,7 +50,12 @@
 
       <!-- 分组分节的模型清单(默认按生效倍率升序) -->
       <div v-if="filteredGroups.length > 0" class="space-y-5">
-        <PlazaGroupSection v-for="g in filteredGroups" :key="g.id" :group="g" />
+        <PlazaGroupSection
+          v-for="g in filteredGroups"
+          :key="g.id"
+          :group="g"
+          :hall-detection="hallDetections[g.id]"
+        />
       </div>
       <div
         v-else
@@ -63,7 +68,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
@@ -71,6 +76,10 @@ import Icon from '@/components/icons/Icon.vue'
 import PlazaFilterBar from './PlazaFilterBar.vue'
 import PlazaGroupSection from './PlazaGroupSection.vue'
 import type { ModelPlazaGroup, ModelPlazaResponse } from '@/api/modelPlaza'
+import {
+  getPublicGroupDetections,
+  type HallPublicGroupDetection
+} from '@/api/hallDetections'
 import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{
@@ -89,6 +98,15 @@ const selectedPlatform = ref<string>('all')
 const selectedGroupId = ref<number | 'all'>('all')
 const selectedRate = ref<number | 'all'>('all')
 const searchQuery = ref('')
+const hallDetections = ref<Record<number, HallPublicGroupDetection>>({})
+
+onMounted(async () => {
+  try {
+    hallDetections.value = await getPublicGroupDetections()
+  } catch {
+    hallDetections.value = {}
+  }
+})
 
 const searchActive = computed(() => searchQuery.value.trim() !== '')
 

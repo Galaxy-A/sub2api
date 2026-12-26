@@ -27,4 +27,17 @@ func RegisterModelPlazaRoutes(
 	{
 		plaza.GET("", h.ModelPlaza.Get)
 	}
+
+	if h.Admin != nil && h.Admin.UpstreamHall != nil {
+		hallPub := v1.Group("/hall-detections")
+		hallPub.Use(panelRateLimiter.PublicIP())
+		hallPub.Use(gin.HandlerFunc(optionalJWT))
+		hallPub.Use(middleware.BackendModeUserGuard(settingService))
+		{
+			hallPub.GET("/groups", h.Admin.UpstreamHall.ListPublicGroupDetections)
+			hallPub.GET("/groups/:group_id/images", h.Admin.UpstreamHall.GetPublicGroupImages)
+			hallPub.GET("/artifacts/:token", h.Admin.UpstreamHall.GetArtifact)
+			hallPub.GET("/artifacts/:token/preview", h.Admin.UpstreamHall.GetArtifactPreview)
+		}
+	}
 }

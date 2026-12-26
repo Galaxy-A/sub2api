@@ -94,6 +94,12 @@
                         </span>
                         <span class="flex-1 text-left">{{ t('admin.accounts.syncFromCrs') }}</span>
                       </button>
+                      <button class="account-tools-menu-item" @click="openUpstreamHall">
+                        <span class="account-tools-menu-icon bg-teal-50 text-teal-600 dark:bg-teal-900/30 dark:text-teal-300">
+                          <Icon name="globe" size="sm" />
+                        </span>
+                        <span class="flex-1 text-left">{{ t('admin.upstreamHall.menuShortcut') }}</span>
+                      </button>
                       <button class="account-tools-menu-item" @click="openImportData">
                         <span class="account-tools-menu-icon bg-emerald-50 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300">
                           <Icon name="upload" size="sm" />
@@ -1776,6 +1782,11 @@ const toggleAccountToolsDropdown = () => {
 const openSyncFromCrs = () => {
   closeAccountToolsDropdown()
   showSync.value = true
+}
+
+const openUpstreamHall = () => {
+  closeAccountToolsDropdown()
+  void import('@/router').then((m) => m.default.push('/admin/channels/hall'))
 }
 
 const openImportData = () => {
