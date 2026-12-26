@@ -489,6 +489,8 @@ export default {
     cardView: '大厅卡片',
     tableView: '列表视图',
     availableTag: '可用',
+    probeUnknownTag: '在架 (待探测)',
+    offlineTag: '离线',
     shortVerifyPass: '检测通过',
     reviewsCount: '评分: {count}',
     rateLabel: '倍率',

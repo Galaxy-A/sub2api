@@ -48,6 +48,7 @@ export interface UpstreamHallBindingView {
   last_upstream_rate: number
   last_sale_rate: number
   last_available: boolean
+  last_availability_unknown?: boolean
   last_synced_at?: string
   last_sync_error?: string
   detection?: HallDetectionDetail
@@ -62,6 +63,7 @@ export interface UpstreamHallCatalogItem {
   subscription_type: string
   rate_multiplier: number
   available: boolean
+  availability_unknown?: boolean
   visible_in_hall: boolean
   models: string[]
   avg_ttft_ms: number

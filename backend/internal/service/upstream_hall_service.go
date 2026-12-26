@@ -179,10 +179,11 @@ type UpstreamHallBinding struct {
 	AutoSyncPrice        bool                         `json:"auto_sync_price"`
 	AutoPauseUnavailable bool                         `json:"auto_pause_unavailable"`
 	PausedByHall         bool                         `json:"paused_by_hall,omitempty"`
-	LastUpstreamRate     float64                      `json:"last_upstream_rate"`
-	LastSaleRate         float64                      `json:"last_sale_rate"`
-	LastAvailable        bool                         `json:"last_available"`
-	LastSyncedAt         *time.Time                   `json:"last_synced_at,omitempty"`
+	LastUpstreamRate        float64                      `json:"last_upstream_rate"`
+	LastSaleRate            float64                      `json:"last_sale_rate"`
+	LastAvailable           bool                         `json:"last_available"`
+	LastAvailabilityUnknown bool                         `json:"last_availability_unknown,omitempty"`
+	LastSyncedAt            *time.Time                   `json:"last_synced_at,omitempty"`
 	LastSyncError        string                       `json:"last_sync_error,omitempty"`
 	Detection            *UpstreamHallDetectionDetail `json:"detection,omitempty"`
 	Metrics              *UpstreamHallCardMetrics     `json:"metrics,omitempty"`
@@ -207,9 +208,10 @@ type UpstreamHallCatalogItem struct {
 	PublicDetail         string                    `json:"public_detail"`
 	Platform             string                    `json:"platform"`
 	SubscriptionType     string                    `json:"subscription_type"`
-	RateMultiplier       float64                   `json:"rate_multiplier"`
-	Available            bool                      `json:"available"`
-	VisibleInHall        bool                      `json:"visible_in_hall"`
+	RateMultiplier       float64                      `json:"rate_multiplier"`
+	Available            bool                         `json:"available"`
+	AvailabilityUnknown  bool                         `json:"availability_unknown,omitempty"`
+	VisibleInHall        bool                         `json:"visible_in_hall"`
 	Models               []string                  `json:"models"`
 	AvgTTFTMs            float64                   `json:"avg_ttft_ms"`
 	OutputTPS            float64                   `json:"output_tps"`
@@ -221,6 +223,12 @@ type UpstreamHallCatalogItem struct {
 	Metrics              *UpstreamHallCardMetrics     `json:"metrics,omitempty"`
 	Warnings             []string                     `json:"warnings,omitempty"`
 	LocalBindings        []UpstreamHallBindingView    `json:"local_bindings,omitempty"`
+}
+
+// IsServiceable returns true when upstream actively probed the group as online,
+// or when upstream's probe cache expired (availability_unknown) while the group remains visible in the Hall.
+func (it UpstreamHallCatalogItem) IsServiceable() bool {
+	return it.Available || (it.AvailabilityUnknown && it.VisibleInHall)
 }
 
 type UpstreamHallCatalogResponse struct {
@@ -762,6 +770,7 @@ func (s *UpstreamHallService) fetchRemoteCatalogForRange(ctx context.Context, cf
 				SubscriptionType:     strings.ToLower(strings.TrimSpace(parsed.Get("subscription_type").String())),
 				RateMultiplier:       roundHallRate(parsed.Get("rate_multiplier").Float()),
 				Available:            parsed.Get("available").Bool(),
+				AvailabilityUnknown:  parsed.Get("availability_unknown").Bool(),
 				VisibleInHall:        parsed.Get("visible_in_hall").Bool(),
 				Models:               models,
 				AvgTTFTMs:            parsed.Get("avg_ttft_ms").Float(),
@@ -1111,15 +1120,16 @@ func (s *UpstreamHallService) UpsertBinding(ctx context.Context, input UpsertUps
 		}
 	}
 
+	serviceable := targetItem.IsServiceable()
 	pausedByHall := false
-	if input.AutoPauseUnavailable && !targetItem.Available {
+	if input.AutoPauseUnavailable && !serviceable {
 		pausedByHall = true
 		if account.Schedulable {
 			if updatedAcc, pauseErr := s.adminService.SetAccountSchedulable(ctx, account.ID, false); pauseErr == nil && updatedAcc != nil {
 				account = updatedAcc
 			}
 		}
-	} else if targetItem.Available && !account.Schedulable && (prevBinding == nil || prevBinding.PausedByHall) {
+	} else if serviceable && !account.Schedulable && (prevBinding == nil || prevBinding.PausedByHall) {
 		if updatedAcc, resumeErr := s.adminService.SetAccountSchedulable(ctx, account.ID, true); resumeErr == nil && updatedAcc != nil {
 			account = updatedAcc
 		}
@@ -1127,22 +1137,23 @@ func (s *UpstreamHallService) UpsertBinding(ctx context.Context, input UpsertUps
 
 	now := time.Now().UTC()
 	binding := &UpstreamHallBinding{
-		UpstreamBaseURL:      baseURL,
-		UpstreamGroupID:      targetItem.GroupID,
-		UpstreamCode:         targetItem.Code,
-		UpstreamPlatform:     platform,
-		LocalGroupID:         localGroup.ID,
-		ProfitMargin:         profitMargin,
-		SyncModels:           input.SyncModels,
-		AutoSyncPrice:        input.AutoSyncPrice,
-		AutoPauseUnavailable: input.AutoPauseUnavailable,
-		PausedByHall:         pausedByHall,
-		LastUpstreamRate:     costRate,
-		LastSaleRate:         saleRate,
-		LastAvailable:        targetItem.Available,
-		LastSyncedAt:         &now,
-		Detection:            targetItem.Detection,
-		Metrics:              targetItem.Metrics,
+		UpstreamBaseURL:         baseURL,
+		UpstreamGroupID:         targetItem.GroupID,
+		UpstreamCode:            targetItem.Code,
+		UpstreamPlatform:        platform,
+		LocalGroupID:            localGroup.ID,
+		ProfitMargin:            profitMargin,
+		SyncModels:              input.SyncModels,
+		AutoSyncPrice:           input.AutoSyncPrice,
+		AutoPauseUnavailable:    input.AutoPauseUnavailable,
+		PausedByHall:            pausedByHall,
+		LastUpstreamRate:        costRate,
+		LastSaleRate:            saleRate,
+		LastAvailable:           serviceable,
+		LastAvailabilityUnknown: !targetItem.Available && targetItem.AvailabilityUnknown && targetItem.VisibleInHall,
+		LastSyncedAt:            &now,
+		Detection:               targetItem.Detection,
+		Metrics:                 targetItem.Metrics,
 	}
 	if err := s.accountRepo.UpdateExtra(ctx, account.ID, map[string]any{
 		UpstreamHallBindingExtraKey: binding,
@@ -1248,8 +1259,9 @@ func (s *UpstreamHallService) syncBindings(ctx context.Context, forceRefresh boo
 		res.TotalBound++
 
 		item, exists := itemByID[binding.UpstreamGroupID]
-		available := exists && item.Available
+		available := exists && item.IsServiceable()
 		binding.LastAvailable = available
+		binding.LastAvailabilityUnknown = exists && !item.Available && item.AvailabilityUnknown && item.VisibleInHall
 		binding.LastSyncedAt = &now
 		binding.LastSyncError = ""
 

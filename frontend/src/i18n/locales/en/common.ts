@@ -490,6 +490,8 @@ export default {
     cardView: 'Hall Cards',
     tableView: 'Table View',
     availableTag: 'Available',
+    probeUnknownTag: 'Listed (Unprobed)',
+    offlineTag: 'Offline',
     shortVerifyPass: 'Verified',
     reviewsCount: 'Ratings: {count}',
     rateLabel: 'Multiplier',

@@ -307,6 +307,8 @@
                 :platform="item.platform"
                 :description="item.public_detail"
                 :available="item.available"
+                :availability-unknown="item.availability_unknown"
+                :visible-in-hall="item.visible_in_hall"
                 :rate-multiplier="item.rate_multiplier"
                 :secondary-rate-text="cardSecondaryRate(item)"
                 :bound-label="cardBoundLabel(item)"
@@ -431,19 +433,29 @@
                     <div class="flex items-center gap-1.5">
                       <span
                         class="h-2 w-2 rounded-full"
-                        :class="item.available ? 'bg-emerald-500' : 'bg-red-500'"
+                        :class="
+                          item.available
+                            ? 'bg-emerald-500'
+                            : isItemServiceable(item)
+                              ? 'bg-amber-500'
+                              : 'bg-red-500'
+                        "
                       ></span>
                       <span
                         :class="
                           item.available
                             ? 'font-medium text-emerald-700 dark:text-emerald-300'
-                            : 'font-medium text-red-600 dark:text-red-400'
+                            : isItemServiceable(item)
+                              ? 'font-medium text-amber-700 dark:text-amber-300'
+                              : 'font-medium text-red-600 dark:text-red-400'
                         "
                       >
                         {{
                           item.available
                             ? t('admin.upstreamHall.statusOnline')
-                            : t('admin.upstreamHall.statusOffline')
+                            : isItemServiceable(item)
+                              ? t('hallDetection.probeUnknownTag')
+                              : t('admin.upstreamHall.statusOffline')
                         }}
                       </span>
                       <span v-if="item.probe_success_rate_6h > 0" class="text-gray-600 dark:text-gray-300">
@@ -618,13 +630,21 @@
                         <div class="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
                           <span
                             class="h-2 w-2 rounded-full"
-                            :class="b.last_available ? 'bg-emerald-500' : 'bg-red-500'"
+                            :class="
+                              b.last_availability_unknown
+                                ? 'bg-amber-500'
+                                : b.last_available
+                                  ? 'bg-emerald-500'
+                                  : 'bg-red-500'
+                            "
                           ></span>
                           <span class="text-gray-500 dark:text-gray-400">
                             {{
-                              b.last_available
-                                ? t('admin.upstreamHall.statusOnline')
-                                : t('admin.upstreamHall.statusOffline')
+                              b.last_availability_unknown
+                                ? t('hallDetection.probeUnknownTag')
+                                : b.last_available
+                                  ? t('admin.upstreamHall.statusOnline')
+                                  : t('admin.upstreamHall.statusOffline')
                             }}
                           </span>
                           <button
@@ -1125,9 +1145,13 @@ const availableTools = computed(() => {
   return Array.from(set).sort()
 })
 
+function isItemServiceable(item: UpstreamHallCatalogItem): boolean {
+  return item.available || Boolean(item.availability_unknown && item.visible_in_hall)
+}
+
 const filteredCatalog = computed(() => {
   const preFiltered = catalogItems.value.filter((item) => {
-    if (adminFilters.availability === 'available' && !item.available) return false
+    if (adminFilters.availability === 'available' && !isItemServiceable(item)) return false
     const isBound = Boolean(item.local_bindings && item.local_bindings.length > 0)
     if (adminFilters.boundState === 'bound' && !isBound) return false
     if (adminFilters.boundState === 'unbound' && isBound) return false
@@ -1140,7 +1164,7 @@ const filteredCatalog = computed(() => {
     description: item.public_detail || '',
     platform: item.platform,
     rateMultiplier: item.rate_multiplier,
-    available: item.available,
+    available: isItemServiceable(item),
     models: item.models || [],
     detection: item.detection,
     metrics: item.metrics

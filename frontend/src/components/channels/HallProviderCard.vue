@@ -117,17 +117,13 @@
           <!-- Availability Pill -->
           <span
             class="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold"
-            :class="
-              available
-                ? 'bg-emerald-100/90 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
-                : 'bg-red-100/90 text-red-700 dark:bg-red-900/40 dark:text-red-300'
-            "
+            :class="availabilityPillClass"
           >
             <span
               class="h-2 w-2 rounded-full"
-              :class="available ? 'bg-emerald-500' : 'bg-red-500'"
+              :class="availabilityDotClass"
             ></span>
-            {{ available ? t('hallDetection.availableTag') : t('admin.upstreamHall.statusOffline') }}
+            {{ availabilityText }}
           </span>
 
           <!-- Stacked 3 Verification Pills -->
@@ -437,6 +433,8 @@ const props = defineProps<{
   platform: string
   description?: string
   available: boolean
+  availabilityUnknown?: boolean
+  visibleInHall?: boolean
   rateMultiplier: number
   rateTitle?: string
   secondaryRateText?: string
@@ -458,6 +456,32 @@ const emit = defineEmits<{
 const { t, locale } = useI18n()
 const expandChips = ref(false)
 const ringCircumference = 2 * Math.PI * 18
+
+const isListedUnprobed = computed(
+  () => !props.available && Boolean(props.availabilityUnknown) && props.visibleInHall !== false
+)
+
+const availabilityPillClass = computed(() => {
+  if (props.available) {
+    return 'bg-emerald-100/90 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+  }
+  if (isListedUnprobed.value) {
+    return 'bg-amber-100/90 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+  }
+  return 'bg-red-100/90 text-red-700 dark:bg-red-900/40 dark:text-red-300'
+})
+
+const availabilityDotClass = computed(() => {
+  if (props.available) return 'bg-emerald-500'
+  if (isListedUnprobed.value) return 'bg-amber-500'
+  return 'bg-red-500'
+})
+
+const availabilityText = computed(() => {
+  if (props.available) return t('hallDetection.availableTag')
+  if (isListedUnprobed.value) return t('hallDetection.probeUnknownTag')
+  return t('hallDetection.offlineTag')
+})
 
 const previewUrl = computed(() =>
   resolveHallArtifactUrl(props.detection?.image?.preview_url || props.detection?.image?.url)
